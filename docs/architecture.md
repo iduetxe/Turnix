@@ -22,6 +22,7 @@
 | Secretos | **Secret Manager** | Credenciales de BD y demás secretos inyectados como variables de entorno en Cloud Run. |
 | Imágenes | **Artifact Registry** | Imágenes de contenedor de `back` y `solver`. |
 | Observabilidad | **Cloud Logging / Monitoring** | Logs estructurados, métricas y alertas (p. ej. tiempos del solver frente al SLA). |
+| CI/CD | **GitHub Actions + Workload Identity Federation** | Comprobaciones en cada Pull Request y despliegue automático y verificado desde `main`, sin claves de larga duración (ver §7, §4 y [ADR 0001](adr/0001-ci-cd-github-actions-wif.md)). Hoy solo despliega el front. |
 
 ## 3. Flujo de una generación de cuadrante
 
@@ -55,11 +56,12 @@ sequenceDiagram
 - El solver solo acepta invocaciones de la service account de Cloud Tasks; los endpoints `/internal/*` del back solo aceptan la service account del solver.
 - Cloud SQL sin IP pública; acceso desde Cloud Run por conector / VPC.
 - Ningún secreto en el repositorio ni en el estado de Terraform en claro.
+- **Identidad de despliegue sin claves:** GitHub Actions se autentica en Google Cloud con Workload Identity Federation (OIDC), sin claves de service account ni secretos de larga duración. El proveedor de identidad solo acepta tokens del repositorio identificado por su **id numérico** (no por su nombre) y de la rama `refs/heads/main`; solo ese repositorio puede suplantar la service account de despliegue del front, que tiene únicamente `roles/firebasehosting.admin` y `roles/serviceusage.serviceUsageConsumer` y ningún rol primitivo. Solo el job de despliegue pide el token OIDC (`id-token: write`). Ver [ADR 0001](adr/0001-ci-cd-github-actions-wif.md).
 - No se almacenan datos clínicos ni de pacientes.
 
 ## 5. Entornos
 
-- `dev` y `prod`, en proyectos GCP separados.
+- `dev` y `prod`, en proyectos GCP separados. Hoy solo existe `dev`, que es el destino del despliegue continuo desde `main` (§7).
 - Región por defecto: `europe-southwest1` (Madrid), para mantener los datos en la UE.
 
 ## 6. Contratos
@@ -69,3 +71,27 @@ Viven en [`docs/contracts/`](contracts/):
 - `openapi.yaml` — API pública del back consumida por el front.
 - `solver-input.schema.json` / `solver-output.schema.json` — contrato back ↔ solver (versionado con `schema_version`).
 - `solver-callbacks.md` — endpoints internos de progreso y resultado.
+
+## 7. Despliegue continuo
+
+Decisión documentada en [ADR 0001](adr/0001-ci-cd-github-actions-wif.md). Hoy cubre solo el front; `back` y `solver` reutilizarán el mismo patrón en cambios posteriores.
+
+- **Pull Request** contra `develop` o `main` → workflow `ci.yml`: comprobaciones del front (`lint`, `typecheck`, `test`, `build` y e2e con accesibilidad) y validación de los propios workflows. No despliega nada ni obtiene credenciales de Google Cloud.
+- **Push a `main`** (merge de `release/*` o `hotfix/*`) → workflow `deploy-front.yml`: repite las mismas comprobaciones y, solo si pasan, publica el front en Firebase Hosting del entorno **`dev`** con `front/scripts/deploy.sh` y comprueba que la URL publicada responde (raíz y ruta profunda con HTTP 200 y `Turnix` en el `<title>`).
+- Las comprobaciones se definen una sola vez (`front-checks.yml`, workflow reutilizable) y actúan como puerta del despliegue.
+- Un solo despliegue a la vez por entorno: un despliegue en curso no se cancela ni se solapa con el siguiente.
+- Los identificadores del entorno (proyecto, site, proveedor de identidad y service account) son variables del entorno `dev` de GitHub, no están en el código.
+- Mientras no exista `prod`, `main` despliega en `dev`; cuando exista, pasará a desplegar en `prod` en otro cambio.
+
+```mermaid
+flowchart LR
+    PR["Pull Request contra develop o main"] --> CI["ci.yml: comprobaciones del front + validación de workflows"]
+    CI --> FIN1["Check en verde o en rojo, sin despliegue"]
+    MAIN["Push a main"] --> CHK["deploy-front.yml / checks: comprobaciones del front"]
+    CHK -->|fallan| STOP["No se despliega; el site conserva la versión anterior"]
+    CHK -->|pasan| AUTH["deploy: credenciales de corta duración por Workload Identity Federation"]
+    AUTH --> PUB["front/scripts/deploy.sh en Firebase Hosting de dev"]
+    PUB --> VER["Verificación de la URL publicada"]
+```
+
+Configuración, primer despliegue y vuelta atrás: [guía de despliegue en `dev`](guides/deploy-dev.md).

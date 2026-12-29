@@ -5,13 +5,18 @@ locals {
     managed-by = "terraform"
   }
 
-  # APIs base para gestionar el estado remoto y Firebase Hosting (design D2).
+  # APIs base para gestionar el estado remoto y Firebase Hosting (design D2 de
+  # gcp-static-deploy) y para la identidad de despliegue sin claves con Workload
+  # Identity Federation (design D4 de front-deploy-pipeline).
   base_apis = toset([
     "serviceusage.googleapis.com",
     "cloudresourcemanager.googleapis.com",
     "storage.googleapis.com",
     "firebase.googleapis.com",
     "firebasehosting.googleapis.com",
+    "iam.googleapis.com",
+    "iamcredentials.googleapis.com",
+    "sts.googleapis.com",
   ])
 }
 

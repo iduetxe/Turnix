@@ -1,12 +1,14 @@
 # AGENTS.md — arch/
 
-Lee primero el [`AGENTS.md` de la raíz](../AGENTS.md). Este fichero define cómo se escribe la infraestructura y sus guardrails propios. Solo modificas ficheros dentro de `arch/`.
+Lee primero el [`AGENTS.md` de la raíz](../AGENTS.md). Este fichero define cómo se escribe la infraestructura y sus guardrails propios. Solo modificas ficheros dentro de `arch/` y, como extensión explícita (CI/CD es infraestructura), de [`.github/`](../.github/): workflows, sus scripts y sus tests (ADR [0001](../docs/adr/0001-ci-cd-github-actions-wif.md)).
 
 ## Propósito
 
 Infraestructura como código (Terraform) para desplegar Turnix en Google Cloud según [`docs/architecture.md`](../docs/architecture.md):
 
 Cloud Run (`back`, `solver`) · Cloud SQL PostgreSQL · Cloud Tasks · Firebase Hosting · Firebase Auth / Identity Platform · Secret Manager · Artifact Registry · VPC / conectividad privada · IAM · Logging/Monitoring.
+
+Y el CI/CD con **GitHub Actions** autenticado en Google Cloud con **Workload Identity Federation** (sin claves): comprobaciones en cada PR y despliegue del front desde `main` (spec `continuous-delivery`).
 
 ## Stack
 
@@ -24,6 +26,7 @@ arch/
 │   ├── run-service/          ← Cloud Run service genérico (usado por back y solver)
 │   ├── tasks-queue/          ← cola de Cloud Tasks
 │   ├── hosting/              ← Firebase Hosting site
+│   ├── ci-identity/          ← Workload Identity Federation de GitHub + SA de despliegue del front
 │   ├── identity/             ← Firebase Auth / Identity Platform
 │   ├── secrets/              ← definición de secretos (sin valores)
 │   ├── registry/             ← Artifact Registry
@@ -32,6 +35,17 @@ arch/
 │   ├── dev/                  ← main.tf, variables.tf, terraform.tfvars, backend.tf
 │   └── prod/
 └── bootstrap/                ← bucket de estado y APIs base (se aplica una sola vez, a mano)
+
+.github/                      ← CI/CD (responsabilidad de arch/)
+├── workflows/
+│   ├── front-checks.yml      ← comprobaciones del front (workflow_call): única definición
+│   ├── ci.yml                ← PRs contra develop y main: jobs front y workflows; nunca despliega
+│   └── deploy-front.yml      ← push a main + workflow_dispatch: checks → deploy en dev
+├── scripts/
+│   └── verify-site.sh        ← verificación tras publicar (200 + <title> con Turnix)
+└── tests/
+    ├── test_workflows.py     ← test estructural de los workflows (unittest + PyYAML)
+    └── verify_site_test.sh   ← test de verify-site.sh con un curl falso
 ```
 
 ## Convenciones
@@ -68,7 +82,7 @@ terraform -chdir=bootstrap plan -out=tfplan   # requiere credenciales y terrafor
 terraform -chdir=envs/dev init -backend-config=backend.hcl
 terraform -chdir=envs/dev plan -out=tfplan    # permitido; revisar el plan antes de pedir el apply
 
-# Verificación sin credenciales, en cada raíz/módulo (bootstrap, modules/hosting, envs/dev)
+# Verificación sin credenciales, en cada raíz/módulo (bootstrap, modules/hosting, modules/ci-identity, envs/dev)
 terraform fmt -check -recursive
 terraform -chdir=bootstrap init -backend=false
 terraform -chdir=bootstrap validate
@@ -76,6 +90,9 @@ terraform -chdir=bootstrap test
 terraform -chdir=modules/hosting init -backend=false
 terraform -chdir=modules/hosting validate
 terraform -chdir=modules/hosting test
+terraform -chdir=modules/ci-identity init -backend=false
+terraform -chdir=modules/ci-identity validate
+terraform -chdir=modules/ci-identity test
 terraform -chdir=envs/dev init -backend=false
 terraform -chdir=envs/dev validate
 terraform -chdir=envs/dev test
@@ -86,7 +103,16 @@ terraform -chdir=envs/dev test
 tflint --init && tflint --recursive --config "$(pwd)/.tflint.hcl"
 checkov -d .                  # o: trivy config .
 shellcheck envs/dev/tests/*.sh
-bash envs/dev/tests/import_test.sh
+bash envs/dev/tests/import_test.sh   # import de Firebase y entradas de module.ci_identity en el plan
+```
+
+Workflows de CI/CD (desde la **raíz del repositorio**; `actionlint` es un binario de una release fijada, instalado fuera del repo, y el test estructural requiere PyYAML):
+
+```bash
+actionlint                                                  # sintaxis, expresiones y shellcheck de los run
+python3 -m unittest discover -s .github/tests -p 'test_*.py'
+bash .github/tests/verify_site_test.sh
+shellcheck .github/scripts/*.sh .github/tests/*.sh
 ```
 
 ## Definición de terminado
@@ -102,3 +128,12 @@ bash envs/dev/tests/import_test.sh
 - No crear recursos fuera de los descritos en `docs/architecture.md`; si hace falta uno nuevo, se para y se propone (cambio de OpenSpec + ADR).
 - No subir `.terraform/`, `*.tfstate`, `tfplan` ni credenciales (asegurar `.gitignore`).
 - No modificar código de `back/`, `solver/` ni `front/` (Dockerfiles incluidos): si el despliegue necesita algo de ellos, se reporta.
+
+### Guardrails de CI/CD (`.github/`)
+
+- **Prohibido `pull_request_target`**: ejecuta código de la PR (incluidos forks) con permisos y secretos del repositorio base.
+- **Prohibidas las claves o secretos de GCP en workflows** (entrada de credenciales JSON de `google-github-actions/auth`, claves de service account, `secrets.*` con credenciales de Google): la autenticación es solo por Workload Identity Federation (`google-github-actions/auth` con `workload_identity_provider` y `service_account`). Los identificadores se leen de `vars.*` del entorno de GitHub, no se codifican.
+- **`id-token: write` solo en jobs de despliegue que se ejecutan desde `main`** (hoy, `deploy` de `deploy-front.yml`), nunca a nivel de workflow ni en `ci.yml`. Aun así, la federación (`modules/ci-identity`) solo acepta el repositorio por id numérico y `refs/heads/main`.
+- **Acciones de terceros fijadas por SHA de commit completo** con comentario de versión (`uses: owner/action@<sha> # vX.Y.Z`); herramientas descargadas con versión exacta (y checksum cuando se descarga un binario).
+- Los despliegues a un mismo entorno se serializan (`concurrency` sin `cancel-in-progress`).
+- No se ejecuta Terraform desde CI ni se cambian por API la configuración de GitHub (entornos, variables, protección de ramas): lo hace el humano.

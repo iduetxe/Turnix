@@ -1,8 +1,8 @@
 # Guía de despliegue del entorno `dev`
 
-Procedimiento completo para desplegar el entorno `dev` de Turnix en Google Cloud con Firebase Hosting y publicar en él la aplicación web (`front/`) (cambio de OpenSpec `gcp-static-deploy`, specs `web-hosting` y `web-app-shell`, issue #1).
+Procedimiento completo para desplegar el entorno `dev` de Turnix en Google Cloud con Firebase Hosting y publicar en él la aplicación web (`front/`) (cambio de OpenSpec `gcp-static-deploy`, specs `web-hosting` y `web-app-shell`, issue #1), y la configuración del despliegue continuo con GitHub Actions (cambio `front-deploy-pipeline`, spec `continuous-delivery`, issue #5; ver [sección 11](#11-despliegue-continuo)).
 
-> **Esta guía la ejecuta una persona.** `terraform apply`, `terraform destroy`, `terraform import` y `firebase deploy` modifican recursos reales: solo se ejecutan con aprobación explícita del humano responsable. Los agentes de IA solo pueden ejecutar `validate`, `test` y `plan` (ver [`AGENTS.md`](../../AGENTS.md), sección 5, *Infraestructura*).
+> **Esta guía la ejecuta una persona.** `terraform apply`, `terraform destroy`, `terraform import`, `firebase deploy` y los cambios de configuración de GitHub (entornos, variables, protección de ramas, activar o desactivar workflows) modifican recursos reales: solo se ejecutan con aprobación explícita del humano responsable. Los agentes de IA solo pueden ejecutar `validate`, `test` y `plan` (ver [`AGENTS.md`](../../AGENTS.md), sección 5, *Infraestructura*).
 
 En los ejemplos se usa el proyecto ficticio `turnix-dev-example`; sustitúyelo por el ID real del proyecto de `dev`, que **nunca** se versiona.
 
@@ -16,14 +16,19 @@ flowchart LR
     B -->|bucket turnix-dev-tfstate| C[arch/envs/dev<br/>init / plan / apply]
     C -->|salida site_id| D[front/scripts/deploy.sh<br/>pnpm build + firebase deploy]
     D --> E[Comprobación<br/>title y ruta profunda]
+    C -->|salidas de ci-identity| F[Entorno dev de GitHub<br/>4 variables]
+    F --> G[deploy-front.yml<br/>push a main]
+    G --> D
 ```
 
 | Pieza | Ruta | Qué hace |
 |---|---|---|
 | Bootstrap | [`arch/bootstrap/`](../../arch/bootstrap/) | Habilita las APIs base y crea el bucket `turnix-dev-tfstate` del estado remoto. Estado **local**. |
 | Módulo de hosting | [`arch/modules/hosting/`](../../arch/modules/hosting/) | Activa Firebase sobre el proyecto existente y crea el site de Firebase Hosting. |
-| Entorno `dev` | [`arch/envs/dev/`](../../arch/envs/dev/) | Instancia el módulo `hosting` e importa Firebase si ya está activo (`imports.tf`); estado remoto en el bucket del bootstrap con prefijo `envs/dev`. |
+| Módulo de identidad de CI | [`arch/modules/ci-identity/`](../../arch/modules/ci-identity/) | Identidad de despliegue sin claves para GitHub Actions (Workload Identity Federation): pool, proveedor restringido al repositorio y a `main`, y service account de despliegue. |
+| Entorno `dev` | [`arch/envs/dev/`](../../arch/envs/dev/) | Instancia los módulos `hosting` y `ci-identity` e importa Firebase si ya está activo (`imports.tf`); estado remoto en el bucket del bootstrap con prefijo `envs/dev`. |
 | Aplicación web | [`front/`](../../front/) | SPA React; [`front/scripts/deploy.sh`](../../front/scripts/deploy.sh) la compila y la publica con la Firebase CLI usando [`front/firebase.json`](../../front/firebase.json). |
+| Despliegue continuo | [`.github/workflows/`](../../.github/workflows/) | Comprobaciones en cada PR y publicación automática del front en `dev` en cada push a `main` ([sección 11](#11-despliegue-continuo)). |
 
 Nada de esto crea el proyecto GCP, la organización ni la facturación: el proyecto de `dev` ya debe existir con facturación activa.
 
@@ -112,7 +117,7 @@ Vincular requiere permisos sobre la cuenta de facturación (p. ej. `roles/billin
 
 ## 3. Bootstrap (una sola vez por proyecto)
 
-[`arch/bootstrap/`](../../arch/bootstrap/) habilita las APIs `serviceusage`, `cloudresourcemanager`, `storage`, `firebase` y `firebasehosting` (con `disable_on_destroy = false`) y crea el bucket `turnix-<environment>-tfstate`: región UE, versionado, acceso uniforme, `public_access_prevention = "enforced"`, `force_destroy = false` y `prevent_destroy = true`. Detalle en su [README](../../arch/bootstrap/README.md).
+[`arch/bootstrap/`](../../arch/bootstrap/) habilita las APIs `serviceusage`, `cloudresourcemanager`, `storage`, `firebase` y `firebasehosting`, más `iam`, `iamcredentials` y `sts` para el despliegue continuo (con `disable_on_destroy = false`), y crea el bucket `turnix-<environment>-tfstate`: región UE, versionado, acceso uniforme, `public_access_prevention = "enforced"`, `force_destroy = false` y `prevent_destroy = true`. Detalle en su [README](../../arch/bootstrap/README.md).
 
 Como crea el bucket del estado remoto, **guarda su propio estado en local** (`arch/bootstrap/terraform.tfstate`, ignorado por git). Se aplica una sola vez por proyecto.
 
@@ -130,18 +135,20 @@ Pasos, desde la carpeta `arch/` (como en la sección *Comandos* de [`arch/AGENTS
 cd arch
 cp bootstrap/terraform.tfvars.example bootstrap/terraform.tfvars   # editar project_id (no se versiona)
 terraform -chdir=bootstrap init
-terraform -chdir=bootstrap plan -out=tfplan    # revisar: 6 recursos a crear (5 APIs + bucket)
+terraform -chdir=bootstrap plan -out=tfplan    # revisar: 9 recursos a crear (8 APIs + bucket)
 terraform -chdir=bootstrap apply tfplan        # solo con aprobación explícita
 terraform -chdir=bootstrap output -raw state_bucket_name   # → turnix-dev-tfstate
 ```
 
 La salida `state_bucket_name` es el valor de `bucket` que necesita `arch/envs/dev/backend.hcl`.
 
+**Re-aplicar al añadir APIs.** Si el bootstrap ya se aplicó antes de que existieran `iam`, `iamcredentials` y `sts` (necesarias para el [despliegue continuo](#11-despliegue-continuo)), se repiten `plan` y `apply` con el mismo estado local: es idempotente y el plan solo debe mostrar las 3 altas de `google_project_service.base[...]`, sin cambios en el bucket. Detalle en el [README del bootstrap](../../arch/bootstrap/README.md).
+
 > Guarda una copia de `arch/bootstrap/terraform.tfstate` fuera del repositorio (no contiene secretos, pero facilita recuperar la gestión del bootstrap). Si se pierde, ver la [sección 9](#9-si-se-pierde-el-estado-local-del-bootstrap).
 
 ## 4. Entorno `dev`: init, plan y apply
 
-[`arch/envs/dev/`](../../arch/envs/dev/) instancia el módulo [`hosting`](../../arch/modules/hosting/README.md), que gestiona `google_firebase_project` (Firebase sobre el proyecto; si ya está activo se importa, ver [4.1](#41-import-de-firebase-ya-activo-importstf)) y crea `google_firebase_hosting_site`. Detalle en su [README](../../arch/envs/dev/README.md).
+[`arch/envs/dev/`](../../arch/envs/dev/) instancia el módulo [`hosting`](../../arch/modules/hosting/README.md), que gestiona `google_firebase_project` (Firebase sobre el proyecto; si ya está activo se importa, ver [4.1](#41-import-de-firebase-ya-activo-importstf)) y crea `google_firebase_hosting_site`, y el módulo [`ci-identity`](../../arch/modules/ci-identity/README.md) con la identidad de despliegue de GitHub Actions ([sección 11](#11-despliegue-continuo)). Detalle en su [README](../../arch/envs/dev/README.md).
 
 Variables (`arch/envs/dev/variables.tf`):
 
@@ -150,8 +157,9 @@ Variables (`arch/envs/dev/variables.tf`):
 | `project_id` | sí | — | Sin valor, `plan` falla pidiendo la variable. |
 | `region` | no | `europe-southwest1` | Misma lista cerrada de regiones UE que el bootstrap. |
 | `site_id` | no | `turnix-dev-web` | Solo minúsculas, dígitos y guiones (`^[a-z0-9-]+$`, validado en el módulo). **Es global en Firebase**: si `turnix-dev-web` ya está ocupado por otro proyecto, el `apply` falla; cambia el valor en `terraform.tfvars` (p. ej. `turnix-dev-web-2`) y repite `plan`/`apply`. |
+| `github_repository_id` | sí | — | Id **numérico** del repositorio de GitHub autorizado a desplegar (`gh api repos/<owner>/<repo> --jq .id`; en los ejemplos, el ficticio `123456789`). Se rechaza `owner/repo`. |
 
-Salidas: `site_id` (segundo argumento de `front/scripts/deploy.sh`) y `default_url` (`https://<site_id>.web.app`).
+Salidas: `site_id` (segundo argumento de `front/scripts/deploy.sh`), `default_url` (`https://<site_id>.web.app`), `workload_identity_provider` y `deploy_service_account_email` (estas dos y `site_id` se copian a las variables del entorno `dev` de GitHub, ver [11.3](#113-entorno-dev-de-github-y-sus-variables)).
 
 El estado se guarda en el backend `gcs` con prefijo `envs/dev` (fijado en `arch/envs/dev/backend.tf`); el bucket llega por `backend.hcl`, que no se versiona.
 
@@ -166,7 +174,7 @@ import {
 }
 ```
 
-- El primer `plan` debe mostrar `Plan: 1 to import, 1 to add, 0 to change, 0 to destroy`: se importa Firebase y se crea el site `turnix-dev-web` (o el `site_id` configurado). Si el plan muestra cualquier destrucción o reemplazo, no se aplica.
+- El primer `plan` debe mostrar `Plan: 1 to import, 7 to add, 0 to change, 0 to destroy`: se importa Firebase y se crean el site `turnix-dev-web` (o el `site_id` configurado) y los 6 recursos de `module.ci_identity` (pool, proveedor, service account, binding `workloadIdentityUser` y 2 roles de proyecto). Si el site ya estaba aplicado (antes del cambio `front-deploy-pipeline`), solo aparecen las 6 altas de `ci_identity`. Si el plan muestra cualquier destrucción o reemplazo, no se aplica.
 - Es **idempotente**: tras el primer `apply` el recurso ya está en el estado y el bloque no hace nada; los planes siguientes no vuelven a importar.
 - No hace falta ningún `terraform import` manual.
 
@@ -179,9 +187,9 @@ Desde la carpeta `arch/` (como en la sección *Comandos* de [`arch/AGENTS.md`](.
 ```bash
 cd arch
 cp envs/dev/backend.hcl.example envs/dev/backend.hcl             # bucket = "turnix-dev-tfstate" (salida del bootstrap)
-cp envs/dev/terraform.tfvars.example envs/dev/terraform.tfvars   # project_id real; site_id si hace falta
+cp envs/dev/terraform.tfvars.example envs/dev/terraform.tfvars   # project_id y github_repository_id reales; site_id si hace falta
 terraform -chdir=envs/dev init -reconfigure -backend-config=backend.hcl
-terraform -chdir=envs/dev plan -out=tfplan     # esperado: Plan: 1 to import, 1 to add, 0 to change, 0 to destroy
+terraform -chdir=envs/dev plan -out=tfplan     # esperado: Plan: 1 to import, 7 to add, 0 to change, 0 to destroy
 terraform -chdir=envs/dev apply tfplan         # solo con aprobación explícita
 terraform -chdir=envs/dev output site_id
 terraform -chdir=envs/dev output default_url
@@ -275,7 +283,7 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e && pnpm build
 
 ## 8. Vuelta atrás
 
-Siempre con aprobación explícita del humano. De menor a mayor impacto:
+Siempre con aprobación explícita del humano. Para el despliegue continuo (desactivar el workflow, revertir una versión publicada o revocar el acceso del pipeline), ver [11.7](#117-vuelta-atrás). De menor a mayor impacto:
 
 1. **Dejar de servir el front** (el site y la infraestructura se mantienen):
 
@@ -312,7 +320,7 @@ Los recursos reales siguen existiendo; solo se ha perdido el `terraform.tfstate`
   # bootstrap/terraform.tfvars con los mismos valores que el apply original
   terraform -chdir=bootstrap init
   terraform -chdir=bootstrap import google_storage_bucket.tfstate turnix-dev-example/turnix-dev-tfstate
-  for api in serviceusage cloudresourcemanager storage firebase firebasehosting; do
+  for api in serviceusage cloudresourcemanager storage firebase firebasehosting iam iamcredentials sts; do
     terraform -chdir=bootstrap import "google_project_service.base[\"${api}.googleapis.com\"]" "turnix-dev-example/${api}.googleapis.com"
   done
   terraform -chdir=bootstrap plan    # debe indicar "No changes"
@@ -359,8 +367,168 @@ Si el `apply` del bootstrap falla a mitad (p. ej. por el error de [10.1](#101-er
 
 No borres el `terraform.tfstate` local para "empezar de cero": perderías el registro de lo ya creado (ver [sección 9](#9-si-se-pierde-el-estado-local-del-bootstrap)).
 
-## 11. Referencias
+## 11. Despliegue continuo
+
+Desde el cambio `front-deploy-pipeline` (issue #5), las Pull Requests ejecutan las comprobaciones del front y cada push a `main` publica el front en el site de `dev` sin intervención manual ni credenciales personales. Decisión y alternativas en el [ADR 0001](../adr/0001-ci-cd-github-actions-wif.md); visión general y diagrama en [`docs/architecture.md` §7](../architecture.md#7-despliegue-continuo). La publicación manual de la [sección 5](#5-publicar-el-front) sigue disponible.
+
+### 11.1. Workflows
+
+| Workflow | Se dispara con | Qué hace |
+|---|---|---|
+| [`front-checks.yml`](../../.github/workflows/front-checks.yml) | `workflow_call` (lo llaman los otros dos) | Única definición de las comprobaciones del front, en `front/`: Node 22, `corepack enable pnpm`, `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm exec playwright install --with-deps chromium` y `pnpm test:e2e` (incluye accesibilidad). Job `front`. |
+| [`ci.yml`](../../.github/workflows/ci.yml) | `pull_request` contra `develop` y `main` | Job `front` (llama a `front-checks.yml`) y job `workflows`, que valida los propios workflows: `actionlint` (release 1.7.12 fijada y comprobada por SHA-256), el test estructural [`.github/tests/test_workflows.py`](../../.github/tests/test_workflows.py), el test de [`verify-site.sh`](../../.github/tests/verify_site_test.sh) y `shellcheck`. Solo `contents: read`: no obtiene credenciales de Google Cloud ni despliega. Un push nuevo a la PR cancela la ejecución anterior. |
+| [`deploy-front.yml`](../../.github/workflows/deploy-front.yml) | `push` a `main` (merge de `release/*` o `hotfix/*`) y `workflow_dispatch` | Job `checks` (llama a `front-checks.yml`) y, solo si pasa, job `deploy` en el entorno `dev` de GitHub: comprueba las cuatro variables del entorno, instala dependencias, se autentica con `google-github-actions/auth` por Workload Identity Federation (credenciales de corta duración), instala `firebase-tools` 16.0.1, publica con `front/scripts/deploy.sh "$GCP_PROJECT_ID" "$FIREBASE_SITE_ID" dev` y verifica el site con [`.github/scripts/verify-site.sh`](../../.github/scripts/verify-site.sh). |
+
+- `deploy` es el único job con `id-token: write`. Todas las acciones de terceros están fijadas por SHA de commit.
+- `concurrency: deploy-front-dev` sin cancelación: un despliegue en curso nunca se cancela; el siguiente espera a que termine.
+- `verify-site.sh <url_base>` pide la raíz y `/cualquier/ruta` y exige HTTP 200 y `Turnix` en el `<title>`, con hasta 6 intentos separados 10 s para absorber la propagación de la CDN (ajustables con `VERIFY_SITE_ATTEMPTS` y `VERIFY_SITE_DELAY`).
+- La identidad de despliegue ([`arch/modules/ci-identity/`](../../arch/modules/ci-identity/README.md)) solo acepta tokens del repositorio con el id numérico configurado **y** de `refs/heads/main`; la service account `turnix-dev-front-deploy` solo tiene `roles/firebasehosting.admin` y `roles/serviceusage.serviceUsageConsumer`. No existe ninguna clave de service account.
+
+### 11.2. Requisitos (los aplica el humano)
+
+Con aprobación explícita y tras revisar cada plan:
+
+1. **Re-aplicar el bootstrap** para habilitar `iam`, `iamcredentials` y `sts` ([sección 3](#3-bootstrap-una-sola-vez-por-proyecto), *Re-aplicar al añadir APIs*). Plan esperado: 3 altas de `google_project_service.base[...]`, sin cambios en el bucket.
+2. **Aplicar `arch/envs/dev`** con `github_repository_id` en `terraform.tfvars` ([sección 4](#4-entorno-dev-init-plan-y-apply)). El id numérico del repositorio se obtiene con:
+
+   ```bash
+   gh api repos/<owner>/<repo> --jq .id     # p. ej. 123456789 (valor ficticio)
+   ```
+
+   Plan esperado si el site ya existe: `6 to add, 0 to change, 0 to destroy` (pool `turnix-dev-github`, proveedor `github`, service account `turnix-dev-front-deploy`, binding `workloadIdentityUser` y 2 roles de proyecto).
+
+### 11.3. Entorno `dev` de GitHub y sus variables
+
+El job `deploy` lee los identificadores de variables del **entorno** `dev` de GitHub (`vars.*`). No son secretos, pero no se versionan en el código.
+
+1. Crear el entorno `dev`: en GitHub, *Settings* → *Environments* → *New environment* → `dev`, o con la CLI:
+
+   ```bash
+   gh api -X PUT "repos/{owner}/{repo}/environments/dev"
+   ```
+
+   Recomendado: en *Deployment branches and tags*, limitar el entorno a la rama `main` (*Selected branches and tags*). Es una segunda barrera además de la condición de la federación.
+
+2. Copiar las salidas de Terraform a las cuatro variables, desde la carpeta `arch/` y con la sesión de `gh` en el repositorio:
+
+   | Variable (entorno `dev`) | Origen |
+   |---|---|
+   | `GCP_PROJECT_ID` | `project_id` de `envs/dev/terraform.tfvars` |
+   | `FIREBASE_SITE_ID` | `terraform output -raw site_id` |
+   | `GCP_WORKLOAD_IDENTITY_PROVIDER` | `terraform output -raw workload_identity_provider` |
+   | `GCP_DEPLOY_SERVICE_ACCOUNT` | `terraform output -raw deploy_service_account_email` |
+
+   ```bash
+   cd arch
+   gh variable set GCP_PROJECT_ID --env dev --body "turnix-dev-example"
+   gh variable set FIREBASE_SITE_ID --env dev --body "$(terraform -chdir=envs/dev output -raw site_id)"
+   gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --env dev --body "$(terraform -chdir=envs/dev output -raw workload_identity_provider)"
+   gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --env dev --body "$(terraform -chdir=envs/dev output -raw deploy_service_account_email)"
+   gh variable list --env dev     # deben aparecer las cuatro
+   ```
+
+   Formato esperado (valores ficticios): `GCP_WORKLOAD_IDENTITY_PROVIDER` = `projects/<número-de-proyecto>/locations/global/workloadIdentityPools/turnix-dev-github/providers/github` y `GCP_DEPLOY_SERVICE_ACCOUNT` = `turnix-dev-front-deploy@turnix-dev-example.iam.gserviceaccount.com`.
+
+La misma tabla está en el [README de `envs/dev`](../../arch/envs/dev/README.md#salidas--variables-del-entorno-dev-de-github).
+
+### 11.4. Protección recomendada de `develop` y `main`
+
+No se automatiza: la configura el humano en *Settings* → *Branches* (o *Rules* → *Rulesets*) para `develop` y `main`:
+
+- Exigir Pull Request antes de mergear (coherente con GitFlow y los hooks de `.githooks/`).
+- Exigir que pasen los *status checks* de `ci.yml` y que la rama esté al día.
+- Bloquear *force push* y borrado de la rama.
+
+**Nombres de los checks.** Los checks requeridos se seleccionan por el nombre del job tal como lo publica GitHub. Para un job que llama a un workflow reutilizable, GitHub lo nombra `<job que llama> / <job del workflow llamado>`; como en `ci.yml` el job `front` llama a `front-checks.yml`, cuyo job también se llama `front`, los nombres **previstos** son:
+
+| Check previsto | Job |
+|---|---|
+| `front / front` | `ci.yml` → `front` → `front-checks.yml` → `front` |
+| `workflows` | `ci.yml` → `workflows` |
+
+> **Confírmalos en la primera PR** que ejecute `ci.yml` (pestaña *Checks* de la PR, o `gh pr checks <nº>`) antes de marcarlos como requeridos: GitHub solo ofrece en el buscador de checks los que ya se han ejecutado alguna vez, y la interfaz puede mostrarlos con el prefijo del workflow (`ci / ...`) sin que ese prefijo forme parte del nombre que hay que exigir.
+
+### 11.5. Primer despliegue
+
+`deploy-front.yml` solo existe en `main` cuando llega allí con la primera `release/*` (o `hotfix/*`) que lo incluya. A partir de ese momento:
+
+- **Automático:** el propio merge de esa `release/*` en `main` dispara el workflow.
+- **Manual:** relanzarlo sobre `main` (solo funciona con `--ref main`; desde otra rama la federación rechaza el token):
+
+  ```bash
+  gh workflow run deploy-front.yml --ref main
+  gh run list --workflow deploy-front.yml --limit 5
+  gh run watch      # elegir la ejecución en curso
+  ```
+
+Comprueba que `checks` y `deploy` terminan en verde, que el paso *Verificar el site publicado* muestra `==> Site verificado: https://<site_id>.web.app` y, si quieres, repite la [comprobación](#6-comprobación) a mano. El entorno `dev` de GitHub muestra el enlace al site del último despliegue. Si algo falla, ver [11.6](#116-diagnóstico).
+
+### 11.6. Diagnóstico
+
+| Síntoma (log del job) | Causa probable | Qué hacer |
+|---|---|---|
+| Falla `checks` (lint, tests, build o e2e) | El código de `main` no pasa las comprobaciones. | No se despliega nada; el site conserva la versión anterior. Reproducir en local (`pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm test:e2e` en `front/`) y corregir con una `hotfix/*`. |
+| `::error::Falta la variable '<NOMBRE>' en el entorno 'dev' de GitHub` en *Comprobar variables del entorno dev* | Variable no creada, vacía o creada en otro entorno. | Crearla como en [11.3](#113-entorno-dev-de-github-y-sus-variables) y comprobar con `gh variable list --env dev`. |
+| `Branch "<rama>" is not allowed to deploy to dev due to environment protection rules` | Ejecución desde una rama distinta de `main` con el entorno limitado a `main`. | Lanzar con `--ref main`. Es el comportamiento esperado. |
+| *Autenticación en Google Cloud* falla con `unauthorized_client` / `The given credential is rejected by the attribute condition` | El token no cumple la condición del proveedor: viene de otra rama (`workflow_dispatch` con `--ref` distinto de `main`), de un fork u otro repositorio, o `github_repository_id` de `terraform.tfvars` no es el id real del repositorio. | Lanzar desde `main`. Si ocurre desde `main`, comprobar `gh api repos/<owner>/<repo> --jq .id` contra `github_repository_id` y, si difiere, corregirlo y volver a aplicar `envs/dev` (con aprobación). |
+| *Autenticación* o el primer comando de Google falla con `Permission 'iam.serviceAccounts.getAccessToken' denied` o `PERMISSION_DENIED` sobre `iamcredentials`/`sts` | Falta el binding `roles/iam.workloadIdentityUser`, las APIs `iamcredentials`/`sts` no están habilitadas (bootstrap sin re-aplicar) o `GCP_WORKLOAD_IDENTITY_PROVIDER`/`GCP_DEPLOY_SERVICE_ACCOUNT` están mal copiadas. Tras un `apply` reciente, IAM puede tardar unos minutos en propagarse. | Revisar [11.2](#112-requisitos-los-aplica-el-humano) y [11.3](#113-entorno-dev-de-github-y-sus-variables); esperar unos minutos y relanzar. |
+| *Publicar en Firebase Hosting* falla con `403` / `HTTP Error: 403, The caller does not have permission` o pide un permiso concreto (p. ej. `firebase.projects.get`) | La Firebase CLI con credenciales federadas necesita un permiso no previsto en los dos roles de la service account. | **No** conceder roles a mano (y nunca `Owner`/`Editor`): añadir el rol predefinido mínimo que contenga ese permiso en [`arch/modules/ci-identity/`](../../arch/modules/ci-identity/) mediante un cambio de OpenSpec, aplicar con aprobación y documentarlo (riesgo previsto en el [ADR 0001](../adr/0001-ci-cd-github-actions-wif.md)). |
+| *Verificar el site publicado*: `Intento n/6: <url> -> HTTP 404` y al final `Error: la verificación de <url> ha fallado (...)` | La CDN aún no sirve la versión nueva, `FIREBASE_SITE_ID` apunta a otro site, falta el rewrite SPA de `front/firebase.json` (falla la ruta profunda) o el `<title>` ya no contiene `Turnix`. | Ojo: **la versión nueva ya está publicada**. Comprobar a mano con los comandos de la [sección 6](#6-comprobación); si es propagación, basta con esperar; si el site está roto, [volver atrás](#117-vuelta-atrás). |
+| El despliegue queda en *Queued* / *Pending* | Hay otro despliegue en curso (`concurrency` sin cancelación) o el entorno `dev` exige aprobación. | Esperar a que termine el anterior o aprobar el despliegue en la ejecución. |
+
+### 11.7. Vuelta atrás
+
+Siempre con aprobación explícita del humano. De menor a mayor impacto:
+
+1. **Parar los despliegues automáticos** (los checks de PR siguen funcionando):
+
+   ```bash
+   gh workflow disable deploy-front.yml
+   gh workflow enable deploy-front.yml   # para reactivarlos
+   ```
+
+2. **Volver a la versión anterior del site:**
+   - Desde la consola de Firebase: *Hosting* → site `turnix-dev-web` (o el `site_id` configurado) → *Historial de versiones* → en la versión buena, *Revertir* (*Rollback*). Es inmediato y no necesita build.
+   - O republicar un commit anterior con [`front/scripts/deploy.sh`](../../front/scripts/deploy.sh), con credenciales de usuario como en la [sección 5](#5-publicar-el-front), desde un árbol de trabajo aparte:
+
+     ```bash
+     git worktree add ../turnix-rollback <sha-bueno>
+     cd ../turnix-rollback/front
+     pnpm install --frozen-lockfile
+     bash scripts/deploy.sh turnix-dev-example turnix-dev-web
+     ```
+
+   Con los despliegues automáticos activos, el siguiente push a `main` volverá a publicar lo que haya en `main`: corrige `main` con una `hotfix/*` o desactiva antes el workflow.
+
+3. **Revocar el acceso del pipeline a Google Cloud** quitando el binding `roles/iam.workloadIdentityUser` de la service account de despliegue. Lo correcto es hacerlo en Terraform ([`arch/modules/ci-identity/`](../../arch/modules/ci-identity/)) con un cambio revisado; en una urgencia puede quitarse a mano y después consolidarse en el código, porque el siguiente `apply` de `envs/dev` lo volvería a crear:
+
+   ```bash
+   gcloud iam service-accounts remove-iam-policy-binding \
+     turnix-dev-front-deploy@turnix-dev-example.iam.gserviceaccount.com \
+     --project turnix-dev-example \
+     --role roles/iam.workloadIdentityUser \
+     --member "principalSet://iam.googleapis.com/projects/<número-de-proyecto>/locations/global/workloadIdentityPools/turnix-dev-github/attribute.repository_id/123456789"
+   ```
+
+> **Aviso: *soft delete* del pool.** Un pool (o proveedor) de Workload Identity borrado queda **30 días en *soft delete*** y su id no se puede reutilizar: volver a crear `turnix-dev-github` fallaría con *already exists*. Para cortar el acceso, quita el binding (punto 3) en lugar de destruir `module.ci_identity`. Si se llegara a borrar, se recupera con `gcloud iam workload-identity-pools undelete` y se importa, siempre con aprobación. Detalle en el [README del módulo](../../arch/modules/ci-identity/README.md#aviso-soft-delete-del-pool).
+
+### 11.8. Verificación local de los workflows (sin credenciales)
+
+Antes de abrir una PR que toque `.github/`, desde la raíz del repositorio (con `actionlint` 1.7.12, `shellcheck` y PyYAML instalados):
+
+```bash
+actionlint
+python3 -m unittest discover -s .github/tests -p 'test_*.py'
+bash .github/tests/verify_site_test.sh
+shellcheck .github/scripts/*.sh .github/tests/*.sh
+```
+
+Son los mismos pasos que ejecuta el job `workflows` de `ci.yml`.
+
+## 12. Referencias
 
 - Cambio de OpenSpec: [`openspec/changes/gcp-static-deploy/`](../../openspec/changes/gcp-static-deploy/) (`proposal.md`, `design.md`, `tasks.md`).
+- Cambio de OpenSpec del despliegue continuo: [`openspec/changes/front-deploy-pipeline/`](../../openspec/changes/front-deploy-pipeline/) (`proposal.md`, `design.md`, `tasks.md`).
+- Decisión de CI/CD: [ADR 0001](../adr/0001-ci-cd-github-actions-wif.md).
 - Reglas de infraestructura: [`arch/AGENTS.md`](../../arch/AGENTS.md).
 - Arquitectura de despliegue: [`docs/architecture.md`](../architecture.md).
