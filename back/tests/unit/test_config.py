@@ -1,3 +1,5 @@
+from importlib.metadata import version
+
 import pytest
 
 from turnix_back.config import Settings
@@ -18,7 +20,7 @@ def test_effective_version_falls_back_to_package_version_when_unset(
 
     settings = Settings()
 
-    assert settings.effective_version == "0.1.0"
+    assert settings.effective_version == version("turnix-back")
 
 
 def test_cors_allowed_origins_parses_comma_separated_list(

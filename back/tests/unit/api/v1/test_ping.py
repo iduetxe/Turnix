@@ -1,3 +1,5 @@
+from importlib.metadata import version
+
 from fastapi.testclient import TestClient
 
 from turnix_back.config import Settings
@@ -19,7 +21,7 @@ def test_ping_returns_package_version_when_app_version_unset() -> None:
     response = client.get("/api/v1/ping")
 
     assert response.status_code == 200
-    assert response.json() == {"message": "pong", "version": "0.1.0"}
+    assert response.json() == {"message": "pong", "version": version("turnix-back")}
 
 
 def test_ping_rejects_post_with_405() -> None:
