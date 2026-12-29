@@ -68,7 +68,7 @@ El agente de `arch/` escribe `.github/workflows/`, `.github/scripts/` y `.github
 
 - [La Firebase CLI con credenciales `external_account` puede pedir permisos no previstos (p. ej. `firebase.projects.get`)] → el primer despliegue se lanza por `workflow_dispatch` desde `main` y se revisa; si falta un permiso, se añade el rol predefinido mínimo en un cambio y se documenta. Alternativa de respaldo: `token_format: access_token` y pasar el token a la CLI.
 - [Variables del entorno `dev` mal copiadas] → paso inicial que valida que existen; la guía indica copiarlas de `terraform output`.
-- [Checks requeridos no configurados en GitHub] → la guía recomienda la protección de `develop` y `main` con los checks `ci / front` y `ci / workflows`; no se automatiza.
+- [Checks requeridos no configurados en GitHub] → la guía recomienda la protección de `develop` y `main` con los checks del CI (previstos `front / front` y `workflows`, a confirmar en la primera PR); no se automatiza.
 - [Un merge directo a `main` sin PR] → GitFlow y hooks lo prohíben; aun así el job `checks` actúa de puerta.
 - [El pool de WIF borrado queda en *soft delete* 30 días y su id no se puede reutilizar] → no destruir el módulo salvo necesidad; documentado en la guía.
 - [`e2e` lento o inestable en CI] → solo Chromium, `--with-deps`, sin reintentos que oculten fallos.
