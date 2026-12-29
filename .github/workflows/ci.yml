@@ -1,5 +1,6 @@
-# CI de Pull Requests contra develop y main: comprobaciones del front y
-# validación de los propios workflows. Nunca despliega. Design D1 y D5.
+# CI de Pull Requests contra develop y main: comprobaciones del front, del back
+# (design D13 de back-skeleton) y validación de los propios workflows. Nunca
+# despliega. Design D1 y D5.
 name: ci
 
 on:
@@ -19,6 +20,10 @@ jobs:
   front:
     name: front
     uses: ./.github/workflows/front-checks.yml
+
+  back:
+    name: back
+    uses: ./.github/workflows/back-checks.yml
 
   workflows:
     name: workflows

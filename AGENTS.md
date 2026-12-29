@@ -215,7 +215,7 @@ Siempre se sigue **GitFlow**. **Prohibido hacer commit directamente en `main` o 
 
 - Antes de cualquier commit, el agente comprueba la rama actual (`git branch --show-current`). Si es `main` o `develop`, **se detiene** y crea o cambia a la rama de trabajo que corresponda.
 - **Hooks de Git versionados en `.githooks/`** que hacen cumplir estas reglas:
-  - `pre-commit`: rechaza commits en `main` y `develop`.
+  - `pre-commit`: rechaza commits en `main` y `develop`. Además, si el commit toca `back/` o `docs/contracts/openapi.yaml`, ejecuta `uv run --frozen python -m turnix_back.openapi_export --check` desde `back/` y rechaza el commit si el contrato está desactualizado; se regenera con `cd back && uv run python -m turnix_back.openapi_export` y se añade al commit. Requiere `uv` en el `PATH` (sin él, esos commits se rechazan). Detalle en [`docs/contracts/README.md`](docs/contracts/README.md).
   - `commit-msg`: rechaza mensajes que no sigan `#<nº-issue> :: <explicación>` o cuya primera línea supere 72 caracteres (se permiten los `Merge`/`Revert`/`fixup!` automáticos de Git).
   - Activación obligatoria, una vez por clon:
     ```bash

@@ -6,12 +6,17 @@
 #   site_id     Site de Firebase Hosting creado por Terraform (p. ej. turnix-dev-web)
 #   app_env     Valor de VITE_APP_ENV para el build (por defecto: dev)
 #
+# Entorno obligatorio:
+#   VITE_API_BASE_URL  URL pública del API del back que usará el build
+#                      (p. ej. https://turnix-dev-back-abc123-no.a.run.app)
+#
 # Requisitos: Firebase CLI (firebase) y pnpm en el PATH, y sesión iniciada en Firebase.
 set -euo pipefail
 
 usage() {
   printf 'Uso: %s <project_id> <site_id> [app_env]\n' "${0##*/}" >&2
   printf '  app_env: valor de VITE_APP_ENV para el build (por defecto: dev)\n' >&2
+  printf 'Requiere VITE_API_BASE_URL en el entorno (URL pública del API del back).\n' >&2
 }
 
 if [[ $# -lt 2 || $# -gt 3 || -z "${1:-}" || -z "${2:-}" ]]; then
@@ -22,6 +27,13 @@ fi
 project_id="$1"
 site_id="$2"
 app_env="${3:-dev}"
+
+if [[ -z "${VITE_API_BASE_URL:-}" ]]; then
+  printf 'Error: falta VITE_API_BASE_URL (URL pública del API del back). Ejemplo:\n' >&2
+  printf '  VITE_API_BASE_URL=https://turnix-dev-back-abc123-no.a.run.app %s <project_id> <site_id>\n' "${0##*/}" >&2
+  exit 2
+fi
+api_base_url="$VITE_API_BASE_URL"
 
 if ! command -v firebase >/dev/null 2>&1; then
   printf 'Error: no se encuentra la Firebase CLI (firebase). Instálala con: npm install -g firebase-tools\n' >&2
@@ -37,8 +49,8 @@ script_dir="${BASH_SOURCE[0]%/*}"
 [[ "$script_dir" == "${BASH_SOURCE[0]}" ]] && script_dir="."
 cd "$script_dir/.."
 
-printf '==> Construyendo el front (VITE_APP_ENV=%s)\n' "$app_env"
-if ! VITE_APP_ENV="$app_env" pnpm build; then
+printf '==> Construyendo el front (VITE_APP_ENV=%s, VITE_API_BASE_URL=%s)\n' "$app_env" "$api_base_url"
+if ! VITE_APP_ENV="$app_env" VITE_API_BASE_URL="$api_base_url" pnpm build; then
   printf 'Error: el build ha fallado; no se publica nada.\n' >&2
   exit 1
 fi

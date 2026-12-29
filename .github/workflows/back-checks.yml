@@ -1,0 +1,49 @@
+# Comprobaciones del back: única definición, reutilizada por ci.yml (PRs) y, en
+# el futuro, por la puerta del despliegue del back. Nunca publica ni pide
+# credenciales de Google Cloud. Design D13 de back-skeleton.
+name: back-checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  back:
+    name: back
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: back
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: uv (versión fijada; Python de back/.python-version)
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-dependency-glob: back/uv.lock
+
+      - name: Instalar dependencias (lockfile congelado)
+        run: uv sync --frozen
+
+      - name: Lint (ruff)
+        run: uv run ruff check .
+
+      - name: Formato (ruff)
+        run: uv run ruff format --check .
+
+      - name: Tipos (mypy --strict)
+        run: uv run mypy src
+
+      - name: Tests (unitarios, integración y contrato)
+        run: uv run pytest
+
+      - name: Contrato OpenAPI al día (docs/contracts/openapi.yaml)
+        run: uv run python -m turnix_back.openapi_export --check

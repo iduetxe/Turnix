@@ -7,7 +7,7 @@ Raíz de Terraform que prepara **una sola vez** un proyecto GCP de Turnix para g
 | Recurso | Detalle |
 |---|---|
 | `google_storage_bucket.tfstate` | Bucket `turnix-<entorno>-tfstate` del estado remoto: ubicación UE, versionado, acceso uniforme, `public_access_prevention = "enforced"`, `force_destroy = false`, `prevent_destroy = true` y etiquetas `app/env/component=tfstate/managed-by`. |
-| `google_project_service.base` | APIs `serviceusage`, `cloudresourcemanager`, `storage`, `firebase` y `firebasehosting` (estado y Hosting), e `iam`, `iamcredentials` y `sts` (Workload Identity Federation del despliegue continuo, módulo [`ci-identity`](../modules/ci-identity/)), con `disable_on_destroy = false`. |
+| `google_project_service.base` | APIs `serviceusage`, `cloudresourcemanager`, `storage`, `firebase` y `firebasehosting` (estado y Hosting), e `iam`, `iamcredentials` y `sts` (Workload Identity Federation del despliegue continuo, módulo [`ci-identity`](../modules/ci-identity/)), y `run` y `artifactregistry` (servicio Cloud Run del back y su repositorio de imágenes, módulos [`run-service`](../modules/run-service/) y [`registry`](../modules/registry/)), con `disable_on_destroy = false`. |
 
 No crea el proyecto, la organización ni la facturación: el proyecto ya existe y se recibe su ID.
 
@@ -41,7 +41,9 @@ terraform apply tfplan                         # solo con aprobación explícita
 
 ### Re-aplicar al añadir APIs
 
-Si se amplía la lista de APIs (p. ej. `iam`, `iamcredentials` y `sts` para el despliegue continuo), basta con repetir `terraform plan` y `terraform apply` con el mismo estado local: es idempotente y el plan solo debe mostrar altas de `google_project_service.base[...]`, sin cambios en el bucket de estado.
+Si se amplía la lista de APIs (p. ej. `iam`, `iamcredentials` y `sts` para el despliegue continuo, o `run` y `artifactregistry` para el back), basta con repetir `terraform plan` y `terraform apply` con el mismo estado local: es idempotente y el plan solo debe mostrar altas de `google_project_service.base[...]`, sin cambios en el bucket de estado.
+
+> **Cambio `back-skeleton`:** antes del `apply` de `envs/dev` que crea el repositorio de imágenes y el servicio Cloud Run del back hay que re-aplicar este bootstrap para habilitar `run.googleapis.com` y `artifactregistry.googleapis.com` (plan esperado: 2 altas de `google_project_service.base[...]`, 0 cambios, 0 destrucciones).
 
 ## Tests
 

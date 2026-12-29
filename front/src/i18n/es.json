@@ -3,5 +3,10 @@
     "title": "Turnix",
     "tagline": "Cuadrantes de guardias y jornada ordinaria",
     "environment": "Entorno: {{env}}"
+  },
+  "apiStatus": {
+    "loading": "Comprobando conexión con el API…",
+    "ok": "API: pong (versión {{version}})",
+    "error": "No se pudo conectar con el API"
   }
 }
