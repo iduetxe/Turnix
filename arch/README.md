@@ -90,7 +90,58 @@ gcloud auth application-default set-quota-project "$PROJECT_ID"
 firebase login                                   # la Firebase CLI tiene su propia sesión
 ```
 
-En el resto de la guía el proyecto se pasa siempre de forma explícita: `project_id` en `terraform.tfvars` para Terraform y `--project` para `firebase` (lo hace `front/scripts/deploy.sh`).
+En el resto de la guía el proyecto se pasa siempre de forma explícita: `project_id` en `terraform.tfvars` o en `TF_VAR_project_id` (paso 2.1) para Terraform y `--project` para `firebase` (lo hace `front/scripts/deploy.sh`).
+
+### 2.1. Inicialización local (una vez por máquina)
+
+**Por qué:** `terraform.tfvars`, `backend.hcl` y el estado local del bootstrap (`bootstrap/terraform.tfstate`) no se versionan, así que viven en la carpeta del clon. Si trabajas con varios worktrees, o borras uno, se pierden o quedan desperdigados. El caso grave es el estado del bootstrap: si un `apply` se ejecuta sin él, Terraform intenta crear de nuevo el bucket y falla con `409` porque ya existe. Se recupera importándolo (ver [`docs/guides/deploy-dev.md` §9](../docs/guides/deploy-dev.md#9-si-se-pierde-el-estado-local-del-bootstrap)), pero es mejor no perderlo. Esta configuración deja todo en tu `$HOME`, igual para cualquier worktree. Es **opcional**: copiar los `.example` en cada worktree (pasos 3 y 4) sigue funcionando.
+
+**1) Variables de Terraform en el entorno.** Añade a `~/.bashrc` (con tus valores reales, que **nunca** van a ficheros versionados):
+
+```bash
+export TF_VAR_project_id="turnix-dev-example"       # ID real del proyecto de dev
+export TF_VAR_environment="dev"                     # lo pide arch/bootstrap
+export TF_VAR_github_repository_id="123456789"      # lo pide arch/envs/dev (gh api repos/<owner>/<repo> --jq .id)
+```
+
+```bash
+source ~/.bashrc
+```
+
+- Terraform lee cualquier `TF_VAR_<nombre>` como valor de la variable `<nombre>`, desde cualquier worktree y raíz.
+- Las variables que una raíz no declara se ignoran sin error: `environment` solo la usa el bootstrap y `github_repository_id` solo `envs/dev`.
+- **Precedencia:** si existe un `terraform.tfvars` en la raíz, sus valores **ganan** a los `TF_VAR_*` (y `-var` gana a ambos). Si usas `TF_VAR_*`, no dejes un `terraform.tfvars` antiguo con otros valores.
+- Cuando exista `prod`, unas variables globales en `~/.bashrc` dejan de servir (apuntarían siempre a `dev`): conviene pasar a variables por directorio, p. ej. con [direnv](https://direnv.net/) y un `.envrc` no versionado en cada entorno.
+
+**2) Configuración fija del backend de `dev`.** Un único `backend.hcl` fuera del repositorio:
+
+```bash
+mkdir -p ~/.config/turnix
+printf 'bucket = "turnix-dev-tfstate"\n' > ~/.config/turnix/backend-dev.hcl
+```
+
+Y en cada worktree, una vez (el directorio `.terraform/` con la configuración del backend es local a cada worktree):
+
+```bash
+terraform -chdir=envs/dev init -backend-config="$HOME/.config/turnix/backend-dev.hcl"
+```
+
+**3) Estado del bootstrap en un sitio fijo.** El estado se guarda en `~/.config/turnix/bootstrap-dev.tfstate` y cada worktree lo enlaza:
+
+```bash
+# Solo la primera vez: mover el estado existente a su sitio fijo.
+# Si se había perdido, recupéralo antes importando el bucket (docs/guides/deploy-dev.md §9):
+#   terraform -chdir=bootstrap import google_storage_bucket.tfstate "$TF_VAR_project_id/turnix-dev-tfstate"
+mv bootstrap/terraform.tfstate ~/.config/turnix/bootstrap-dev.tfstate
+
+# En cada worktree (desde arch/): enlazar el estado fijo
+ln -s ~/.config/turnix/bootstrap-dev.tfstate bootstrap/terraform.tfstate
+git check-ignore bootstrap/terraform.tfstate     # debe imprimir la ruta: el enlace queda ignorado por git
+```
+
+Terraform lee y escribe el estado a través del enlace (el fichero `terraform.tfstate.backup` sí se queda en el worktree). Si creas worktrees con un script de arranque, puedes añadir ahí el `ln -s` y el `init` del punto 2.
+
+> **Aviso:** `~/.config/turnix/bootstrap-dev.tfstate` es la **única copia** del estado del bootstrap (no está en ningún bucket). Haz copia de seguridad (p. ej. `cp ~/.config/turnix/bootstrap-dev.tfstate ~/.config/turnix/bootstrap-dev.tfstate.$(date +%F)` tras cada apply) y no lo borres.
 
 ## 3. Bootstrap (una sola vez por proyecto)
 
@@ -99,8 +150,10 @@ En el resto de la guía el proyecto se pasa siempre de forma explícita: `projec
 **Por qué va aparte:** este paso crea el bucket donde se guardará el estado de `dev`, así que no puede guardar su propio estado en él. Por eso usa **estado local**.
 
 ```bash
+# Opción A: tfvars en este worktree
 cp bootstrap/terraform.tfvars.example bootstrap/terraform.tfvars
 # Edita bootstrap/terraform.tfvars y pon tu project_id real (este fichero no se versiona).
+# Opción B: TF_VAR_project_id y TF_VAR_environment ya exportadas (paso 2.1); no crees terraform.tfvars.
 
 terraform -chdir=bootstrap init
 terraform -chdir=bootstrap plan -out=tfplan      # esperado: Plan: 9 to add, 0 to change, 0 to destroy
@@ -112,7 +165,7 @@ Las 9 altas son las 8 APIs y el bucket.
 
 **Re-aplicar el bootstrap por las nuevas APIs.** Si el bootstrap ya se aplicó antes de añadir `iam`, `iamcredentials` y `sts` (despliegue continuo), hay que repetir `plan` y `apply` con el mismo estado local. Es idempotente: el plan esperado es `Plan: 3 to add, 0 to change, 0 to destroy` (solo las tres APIs, sin tocar el bucket). Debe hacerse **antes** de aplicar `envs/dev`, porque el módulo `ci-identity` las necesita.
 
-**Estado local:** queda en `bootstrap/terraform.tfstate`. **No lo borres** y **no lo versiones**: ya está ignorado por git en [`.gitignore`](.gitignore). Si se pierde, consulta [`docs/guides/deploy-dev.md` §9](../docs/guides/deploy-dev.md#9-si-se-pierde-el-estado-local-del-bootstrap).
+**Estado local:** queda en `bootstrap/terraform.tfstate` (o, con el paso 2.1, en `~/.config/turnix/bootstrap-dev.tfstate` a través del enlace). **No lo borres** y **no lo versiones**: ya está ignorado por git en [`.gitignore`](.gitignore). Si se pierde, consulta [`docs/guides/deploy-dev.md` §9](../docs/guides/deploy-dev.md#9-si-se-pierde-el-estado-local-del-bootstrap).
 
 **Si el apply queda a medias** (por ejemplo, se habilitan las APIs pero el bucket falla por facturación):
 
@@ -131,13 +184,17 @@ terraform -chdir=bootstrap apply tfplan          # solo con aprobación explíci
 **Qué hace:** activa Firebase en el proyecto y crea el site de Firebase Hosting `turnix-dev-web`. El estado se guarda en el bucket del bootstrap, bajo el prefijo `envs/dev`. Detalle en [`envs/dev/README.md`](envs/dev/README.md).
 
 ```bash
+# Opción A: tfvars y backend.hcl en este worktree
 cp envs/dev/terraform.tfvars.example envs/dev/terraform.tfvars
 cp envs/dev/backend.hcl.example envs/dev/backend.hcl
 # Edita envs/dev/terraform.tfvars y pon tu project_id real y el github_repository_id
 # (id numérico del repositorio: gh api repos/<owner>/<repo> --jq .id).
 # backend.hcl ya apunta a bucket = "turnix-dev-tfstate". Ninguno de los dos se versiona.
-
 terraform -chdir=envs/dev init -reconfigure -backend-config=backend.hcl
+
+# Opción B: TF_VAR_* exportadas y backend fijo (paso 2.1); sin terraform.tfvars ni backend.hcl
+terraform -chdir=envs/dev init -reconfigure -backend-config="$HOME/.config/turnix/backend-dev.hcl"
+
 terraform -chdir=envs/dev plan -out=tfplan
 terraform -chdir=envs/dev apply tfplan           # solo con aprobación explícita
 terraform -chdir=envs/dev output                 # site_id, default_url, workload_identity_provider y deploy_service_account_email
@@ -257,7 +314,7 @@ bash .github/tests/verify_site_test.sh
 shellcheck .github/scripts/*.sh .github/tests/*.sh
 ```
 
-Los tests usan proveedores simulados (`mock_provider`) y `command = plan`, así que no necesitan credenciales. Las pruebas del script de publicación viven en `front/` (ver [`front/README.md`](../front/README.md)). Después de esto, vuelve a hacer `init -reconfigure -backend-config=backend.hcl` en `envs/dev` antes del siguiente plan real (paso 4).
+Los tests usan proveedores simulados (`mock_provider`) y `command = plan`, así que no necesitan credenciales. Las pruebas del script de publicación viven en `front/` (ver [`front/README.md`](../front/README.md)). Después de esto, vuelve a hacer `init -reconfigure` con tu `-backend-config` (`backend.hcl` o `"$HOME/.config/turnix/backend-dev.hcl"`) en `envs/dev` antes del siguiente plan real (paso 4).
 
 ## 9. Vuelta atrás y avisos
 
