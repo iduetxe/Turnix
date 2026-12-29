@@ -7,3 +7,27 @@ case "$branch" in
     echo "  Crea una rama: git switch -c feature/<nº-issue>-<slug> develop"
     exit 1 ;;
 esac
+
+# Contrato OpenAPI: si el commit toca back/ o docs/contracts/openapi.yaml,
+# docs/contracts/openapi.yaml debe coincidir con el que genera el back.
+# Limitación: la comprobación usa el árbol de trabajo, no solo el índice.
+staged=$(git diff --cached --name-only -- back/ docs/contracts/openapi.yaml)
+[ -z "$staged" ] && exit 0
+
+regen="cd back && uv run python -m turnix_back.openapi_export"
+
+if ! command -v uv >/dev/null 2>&1; then
+  echo "✖ Este commit toca back/ o docs/contracts/openapi.yaml y hace falta 'uv'"
+  echo "  en el PATH para comprobar que el contrato OpenAPI está al día."
+  echo "  Instálalo (https://docs.astral.sh/uv/) y repite el commit."
+  exit 1
+fi
+
+top=$(git rev-parse --show-toplevel) || exit 1
+if ! (cd "$top/back" && uv run --frozen python -m turnix_back.openapi_export --check); then
+  echo "✖ docs/contracts/openapi.yaml está desactualizado respecto al back."
+  echo "  Regenéralo y añádelo al commit:"
+  echo "    $regen"
+  echo "    git add docs/contracts/openapi.yaml"
+  exit 1
+fi
