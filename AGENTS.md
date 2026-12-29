@@ -22,8 +22,9 @@ Turnix/
 │   └── AGENTS.md
 ├── front/             ← aplicación web responsive
 │   └── AGENTS.md
-└── arch/              ← infraestructura como código (Terraform, Google Cloud)
-    └── AGENTS.md
+├── arch/              ← infraestructura como código (Terraform, Google Cloud)
+│   └── AGENTS.md
+└── .github/           ← CI/CD con GitHub Actions (responsabilidad de arch/)
 ```
 
 ### 2.1. Responsabilidad de cada carpeta
@@ -34,7 +35,7 @@ Turnix/
 | `back/`   | API para el front, autenticación y roles (Administrador / Trabajador), aislamiento multi-tenant, persistencia, configuración del servicio, periodos, peticiones, validación en tiempo real de ediciones manuales, publicación, histórico anual, exportaciones (Excel/CSV, PDF, .ics) y orquestación de ejecuciones del solver. | No resuelve el modelo de optimización. |
 | `solver/` | Construir y resolver el modelo CP-SAT a partir de una entrada autocontenida; devolver la solución, el progreso y, si no hay solución, un diagnóstico legible de las restricciones duras en conflicto. | No accede a la base de datos del back, no conoce usuarios ni tenants más allá del identificador que recibe, no guarda estado entre ejecuciones. |
 | `front/`  | Interfaz web responsive: escritorio para configurar y editar cuadrantes; móvil para consultar turnos, matriz anual y enviar peticiones. | No contiene reglas de negocio autoritativas: toda validación definitiva la hace el back. |
-| `arch/`   | Terraform para desplegar todo en Google Cloud: red, cómputo, base de datos, colas, secretos, IAM, observabilidad y entornos. | No contiene código de aplicación ni secretos en claro. |
+| `arch/`   | Terraform para desplegar todo en Google Cloud: red, cómputo, base de datos, colas, secretos, IAM, observabilidad y entornos. También los workflows de CI/CD de `.github/` (workflows, sus scripts y sus tests): el agente de `arch/` es quien los modifica. | No contiene código de aplicación ni secretos en claro. |
 
 ### 2.2. Arquitectura de despliegue (Google Cloud)
 
@@ -50,6 +51,7 @@ Detalle completo en [`docs/architecture.md`](docs/architecture.md).
 | Motor de cálculo | Cloud Run (service, privado) — Python + OR-Tools CP-SAT | `solver/` |
 | Secretos | Secret Manager (inyectados como variables de entorno) | `arch/` |
 | Infraestructura | Terraform | `arch/` |
+| CI/CD | GitHub Actions + Workload Identity Federation (sin claves; ver [ADR 0001](docs/adr/0001-ci-cd-github-actions-wif.md)) | `arch/` (`.github/`) |
 
 ### 2.3. Fronteras y contratos entre componentes
 
