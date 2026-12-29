@@ -1,0 +1,315 @@
+"""Tests estructurales de los workflows de GitHub Actions (design D5 de front-deploy-pipeline).
+
+Ejecución desde la raíz del repositorio:
+
+    python3 -m unittest discover -s .github/tests -p 'test_*.py'
+
+Requiere PyYAML. Ojo: PyYAML (YAML 1.1) interpreta la clave ``on:`` como el
+booleano ``True``; ``triggers()`` acepta ambas formas.
+"""
+
+import re
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS_DIR = ROOT / ".github" / "workflows"
+
+FRONT_CHECKS = "front-checks.yml"
+CI = "ci.yml"
+DEPLOY = "deploy-front.yml"
+ALL_WORKFLOWS = (FRONT_CHECKS, CI, DEPLOY)
+
+DEPLOY_VARS = (
+    "GCP_PROJECT_ID",
+    "FIREBASE_SITE_ID",
+    "GCP_WORKLOAD_IDENTITY_PROVIDER",
+    "GCP_DEPLOY_SERVICE_ACCOUNT",
+)
+
+# owner/repo[/path]@<sha de 40 hex>  # vX.Y.Z
+PINNED_USES = re.compile(
+    r"^\s*(?:-\s+)?uses:\s+[\w.-]+/[\w./-]+@[0-9a-f]{40}\s+#\s*v\d+(?:\.\d+){0,2}\s*$"
+)
+USES_LINE = re.compile(r"^\s*(?:-\s+)?uses:\s+(\S+)")
+
+
+def raw(name):
+    return (WORKFLOWS_DIR / name).read_text(encoding="utf-8")
+
+
+def load(name):
+    return yaml.safe_load(raw(name))
+
+
+def triggers(workflow):
+    """Devuelve el bloque de disparadores (``on``), que PyYAML carga como clave True."""
+    if "on" in workflow:
+        return workflow["on"]
+    return workflow[True]
+
+
+def trigger_names(workflow):
+    on = triggers(workflow)
+    if isinstance(on, str):
+        return {on}
+    if isinstance(on, list):
+        return set(on)
+    return set(on)
+
+
+def steps(job):
+    return job.get("steps", []) or []
+
+
+def step_index(job, predicate):
+    for i, step in enumerate(steps(job)):
+        if predicate(step):
+            return i
+    return -1
+
+
+def run_text(job):
+    return "\n".join(str(step.get("run", "")) for step in steps(job))
+
+
+def permissions_have_id_token(perms):
+    if isinstance(perms, dict):
+        return perms.get("id-token") == "write"
+    return perms == "write-all"
+
+
+class WorkflowFilesTest(unittest.TestCase):
+    def test_all_workflows_exist_and_parse(self):
+        for name in ALL_WORKFLOWS:
+            with self.subTest(workflow=name):
+                self.assertTrue((WORKFLOWS_DIR / name).is_file(), f"falta {name}")
+                self.assertIsInstance(load(name), dict)
+
+
+class CommonRulesTest(unittest.TestCase):
+    def workflow_files(self):
+        return sorted(WORKFLOWS_DIR.glob("*.y*ml"))
+
+    def test_third_party_actions_pinned_by_full_commit_sha_with_version_comment(self):
+        for path in self.workflow_files():
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                match = USES_LINE.match(line)
+                if not match or match.group(1).startswith("./"):
+                    continue
+                with self.subTest(file=path.name, line=lineno):
+                    self.assertRegex(
+                        line,
+                        PINNED_USES,
+                        f"{path.name}:{lineno} acción sin fijar por SHA con comentario de versión",
+                    )
+
+    def test_no_pull_request_target(self):
+        for path in self.workflow_files():
+            with self.subTest(file=path.name):
+                self.assertNotIn("pull_request_target", path.read_text(encoding="utf-8"))
+                self.assertNotIn("pull_request_target", trigger_names(yaml.safe_load(path.read_text())))
+
+    def test_no_long_lived_gcp_credentials_or_secrets(self):
+        for path in self.workflow_files():
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(file=path.name):
+                self.assertNotIn("credentials_json", text)
+                self.assertNotIn("private_key", text)
+                self.assertNotRegex(text, r"\bsecrets\.", "los workflows no usan secretos")
+                self.assertNotIn("GOOGLE_CREDENTIALS", text)
+
+    def test_top_level_permissions_are_read_only(self):
+        for name in ALL_WORKFLOWS:
+            with self.subTest(workflow=name):
+                self.assertEqual(load(name).get("permissions"), {"contents": "read"})
+
+
+class FrontChecksTest(unittest.TestCase):
+    def setUp(self):
+        self.wf = load(FRONT_CHECKS)
+
+    def test_only_reusable(self):
+        self.assertEqual(trigger_names(self.wf), {"workflow_call"})
+
+    def test_runs_front_commands_in_order_inside_front(self):
+        jobs = self.wf["jobs"]
+        self.assertEqual(len(jobs), 1)
+        job = next(iter(jobs.values()))
+        workdir = job.get("defaults", {}).get("run", {}).get("working-directory")
+        self.assertEqual(workdir, "front")
+        expected = [
+            "corepack enable pnpm",
+            "pnpm install --frozen-lockfile",
+            "pnpm lint",
+            "pnpm typecheck",
+            "pnpm test",
+            "pnpm build",
+            "pnpm exec playwright install --with-deps chromium",
+            "pnpm test:e2e",
+        ]
+        runs = [str(step.get("run", "")).strip() for step in steps(job) if "run" in step]
+        positions = []
+        for command in expected:
+            self.assertIn(command, runs, f"falta el paso '{command}'")
+            positions.append(runs.index(command))
+        self.assertEqual(positions, sorted(positions), "los pasos no están en el orden esperado")
+
+    def test_uses_node_22(self):
+        job = next(iter(self.wf["jobs"].values()))
+        idx = step_index(job, lambda s: str(s.get("uses", "")).startswith("actions/setup-node@"))
+        self.assertGreaterEqual(idx, 0)
+        self.assertEqual(str(steps(job)[idx]["with"]["node-version"]), "22")
+
+    def test_no_id_token_and_no_deploy(self):
+        text = raw(FRONT_CHECKS)
+        self.assertNotIn("id-token", text)
+        self.assertNotIn("deploy.sh", text)
+        self.assertNotIn("google-github-actions/auth", text)
+
+
+class CiTest(unittest.TestCase):
+    def setUp(self):
+        self.wf = load(CI)
+
+    def test_only_pull_requests_to_develop_and_main(self):
+        self.assertEqual(trigger_names(self.wf), {"pull_request"})
+        branches = triggers(self.wf)["pull_request"]["branches"]
+        self.assertEqual(sorted(branches), ["develop", "main"])
+
+    def test_jobs_front_and_workflows(self):
+        jobs = self.wf["jobs"]
+        self.assertEqual(set(jobs), {"front", "workflows"})
+        self.assertEqual(jobs["front"]["uses"], "./.github/workflows/front-checks.yml")
+
+    def test_workflows_job_validates_workflows(self):
+        job = self.wf["jobs"]["workflows"]
+        text = run_text(job)
+        env = job.get("env", {})
+        self.assertRegex(str(env.get("ACTIONLINT_VERSION", "")), r"^\d+\.\d+\.\d+$",
+                         "actionlint con versión fijada")
+        self.assertRegex(str(env.get("ACTIONLINT_SHA256", "")), r"^[0-9a-f]{64}$",
+                         "checksum del binario de actionlint")
+        self.assertIn("rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/", text)
+        self.assertRegex(text, r"\$\{?ACTIONLINT_SHA256\}?[^\n]*\|\s*sha256sum -c")
+        self.assertRegex(text, r"(?m)^actionlint\b")
+        self.assertRegex(text, r"pip install [^\n]*pyyaml==\d", "PyYAML con versión fijada")
+        self.assertIn("python3 -m unittest discover -s .github/tests -p 'test_*.py'", text)
+        self.assertIn("bash .github/tests/verify_site_test.sh", text)
+        self.assertIn("shellcheck .github/scripts/*.sh .github/tests/*.sh", text)
+
+    def test_never_deploys_or_requests_id_token(self):
+        text = raw(CI)
+        self.assertNotIn("id-token", text)
+        self.assertNotIn("deploy.sh", text)
+        self.assertNotIn("firebase", text)
+        self.assertNotIn("google-github-actions/auth", text)
+        self.assertNotIn("environment", text)
+
+
+class DeployFrontTest(unittest.TestCase):
+    def setUp(self):
+        self.wf = load(DEPLOY)
+        self.jobs = self.wf["jobs"]
+        self.deploy = self.jobs["deploy"]
+
+    def test_only_push_to_main_and_manual_dispatch(self):
+        self.assertEqual(trigger_names(self.wf), {"push", "workflow_dispatch"})
+        push = triggers(self.wf)["push"]
+        self.assertEqual(push["branches"], ["main"])
+        self.assertNotIn("paths", push)
+        self.assertNotIn("tags", push)
+
+    def test_checks_gate_deploy(self):
+        self.assertEqual(set(self.jobs), {"checks", "deploy"})
+        self.assertEqual(self.jobs["checks"]["uses"], "./.github/workflows/front-checks.yml")
+        needs = self.deploy["needs"]
+        self.assertIn("checks", [needs] if isinstance(needs, str) else needs)
+        self.assertNotIn("if", self.deploy, "el despliegue no debe saltarse la puerta con if")
+
+    def test_environment_dev(self):
+        env = self.deploy["environment"]
+        name = env["name"] if isinstance(env, dict) else env
+        self.assertEqual(name, "dev")
+
+    def test_id_token_write_only_in_deploy_job(self):
+        self.assertEqual(self.deploy["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertFalse(permissions_have_id_token(self.wf.get("permissions")))
+        for name, job in self.jobs.items():
+            if name != "deploy":
+                with self.subTest(job=name):
+                    self.assertFalse(permissions_have_id_token(job.get("permissions")))
+
+    def test_concurrency_serialized_without_cancel(self):
+        concurrency = self.wf["concurrency"]
+        self.assertEqual(concurrency["group"], "deploy-front-dev")
+        self.assertIs(concurrency["cancel-in-progress"], False)
+
+    def test_environment_identifiers_come_from_vars(self):
+        env = self.deploy.get("env", {})
+        for var in DEPLOY_VARS:
+            with self.subTest(var=var):
+                self.assertEqual(env.get(var), "${{ vars.%s }}" % var)
+
+    def test_validates_the_four_vars_before_authenticating(self):
+        validate_idx = step_index(
+            self.deploy, lambda s: all(v in str(s.get("run", "")) for v in DEPLOY_VARS)
+        )
+        auth_idx = step_index(
+            self.deploy,
+            lambda s: str(s.get("uses", "")).startswith("google-github-actions/auth@"),
+        )
+        self.assertGreaterEqual(validate_idx, 0, "falta el paso que valida las cuatro variables")
+        self.assertGreaterEqual(auth_idx, 0, "falta google-github-actions/auth")
+        self.assertLess(validate_idx, auth_idx)
+        self.assertIn("exit 1", steps(self.deploy)[validate_idx]["run"])
+
+    def test_authenticates_with_workload_identity_federation(self):
+        auth = next(
+            s for s in steps(self.deploy)
+            if str(s.get("uses", "")).startswith("google-github-actions/auth@")
+        )
+        self.assertEqual(
+            auth["with"],
+            {
+                "workload_identity_provider": "${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}",
+                "service_account": "${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}",
+            },
+        )
+
+    def test_installs_dependencies_and_pinned_firebase_tools(self):
+        text = run_text(self.deploy)
+        self.assertIn("pnpm install --frozen-lockfile", text)
+        self.assertRegex(text, r"npm install -g firebase-tools@\d+\.\d+\.\d+\b")
+
+    def test_publishes_with_front_deploy_script_then_verifies(self):
+        deploy_idx = step_index(
+            self.deploy,
+            lambda s: 'front/scripts/deploy.sh "$GCP_PROJECT_ID" "$FIREBASE_SITE_ID" dev'
+            in str(s.get("run", "")),
+        )
+        auth_idx = step_index(
+            self.deploy,
+            lambda s: str(s.get("uses", "")).startswith("google-github-actions/auth@"),
+        )
+        verify_idx = step_index(
+            self.deploy,
+            lambda s: 'bash .github/scripts/verify-site.sh "https://${FIREBASE_SITE_ID}.web.app"'
+            in str(s.get("run", "")),
+        )
+        self.assertGreaterEqual(deploy_idx, 0, "falta la publicación con front/scripts/deploy.sh")
+        self.assertGreaterEqual(verify_idx, 0, "falta la verificación con verify-site.sh")
+        self.assertLess(auth_idx, deploy_idx)
+        self.assertLess(deploy_idx, verify_idx)
+
+    def test_no_hardcoded_environment_identifiers(self):
+        text = raw(DEPLOY)
+        self.assertNotRegex(text, r"projects/\d+/locations", "proveedor WIF codificado")
+        self.assertNotRegex(text, r"[\w-]+@[\w-]+\.iam\.gserviceaccount\.com", "SA codificada")
+        self.assertNotRegex(text, r"turnix-[\w-]+", "identificador de entorno codificado")
+
+
+if __name__ == "__main__":
+    unittest.main()
