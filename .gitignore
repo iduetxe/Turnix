@@ -1,0 +1,36 @@
+# Secretos y configuración local
+.env
+.env.*
+!.env.test
+!.env.example
+.claude/settings.local.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node / front
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+
+# Editor / SO
+.idea/
+.vscode/
+.DS_Store
