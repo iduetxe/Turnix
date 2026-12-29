@@ -36,8 +36,10 @@ arch/
 │   └── prod/
 ├── scripts/
 │   ├── deploy-back.sh        ← publica el back: docker build + push → gcloud run services update
+│   ├── create-release.sh     ← releases GitFlow: rama release/X.Y.Z + PRs a main y develop; tag tras el merge
 │   └── tests/
-│       └── deploy_back_test.sh ← test con docker, gcloud y git falsos
+│       ├── deploy_back_test.sh ← test con docker, gcloud y git falsos
+│       └── create_release_test.sh ← test con remoto bare local y gh/uv falsos
 └── bootstrap/                ← bucket de estado y APIs base (se aplica una sola vez, a mano)
 
 .github/                      ← CI/CD (responsabilidad de arch/)
@@ -117,10 +119,16 @@ checkov -d .                  # o: trivy config .
 shellcheck envs/dev/tests/*.sh scripts/*.sh scripts/tests/*.sh
 bash envs/dev/tests/import_test.sh   # import de Firebase y entradas de module.ci_identity y module.back en el plan
 bash scripts/tests/deploy_back_test.sh   # deploy-back.sh con docker, gcloud y git falsos
+bash scripts/tests/create_release_test.sh   # create-release.sh con remoto bare local y gh/uv falsos
 
 # Publicación del back en dev (requiere credenciales y aprobación del humano; ver README.md §4.1)
 gcloud auth configure-docker europe-southwest1-docker.pkg.dev
 bash scripts/deploy-back.sh <project_id> europe-southwest1 [version]
+
+# Releases (siempre mediante la skill create-release; ver README.md §10). Push y PRs reales:
+# solo con confirmación del humano. Nunca merge ni push --force.
+bash scripts/create-release.sh <X.Y.Z> <nº-issue> <fichero-changelog>   # rama release + PRs a main y develop
+bash scripts/create-release.sh tag <X.Y.Z>                              # tras el merge en main: tag + GitHub Release
 ```
 
 Workflows de CI/CD (desde la **raíz del repositorio**; `actionlint` es un binario de una release fijada, instalado fuera del repo, y el test estructural requiere PyYAML):

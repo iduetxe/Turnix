@@ -362,6 +362,7 @@ terraform -chdir=envs/dev validate
 terraform -chdir=envs/dev test
 bash envs/dev/tests/import_test.sh               # el plan importa Firebase en lugar de crearlo y configura ci_identity y el back
 bash scripts/tests/deploy_back_test.sh           # deploy-back.sh con docker, gcloud y git falsos
+bash scripts/tests/create_release_test.sh        # create-release.sh con remoto bare local y gh/uv falsos
 
 # --config con ruta absoluta: sin él, tflint --recursive no carga el ruleset google en los subdirectorios
 tflint --init && tflint --recursive --config "$(pwd)/.tflint.hcl"
@@ -389,7 +390,46 @@ Los tests usan proveedores simulados (`mock_provider`) y `command = plan`, así 
 - **Destruir `dev`** (solo con aprobación explícita): `terraform -chdir=envs/dev destroy`. El site tiene `deletion_policy = "DELETE"`: se **borra**, y su `site_id` puede no quedar libre para reutilizarlo enseguida. El servicio del back tiene `deletion_protection = false` en `dev` y también se borra; el repositorio `turnix-dev-images` se borra con sus imágenes.
 - **El bucket de estado no se destruye:** tiene `prevent_destroy = true`, y Terraform se niega a generar un plan que lo elimine. Es intencionado: perderlo supondría perder el estado de `dev`. Las APIs tampoco se deshabilitan al destruir (`disable_on_destroy = false`).
 
-## 10. Más información
+## 10. Crear una release
+
+Las releases siguen GitFlow (`release/<X.Y.Z>` sale de `develop` y vuelve a `main` **y** a `develop`) y se crean siempre con la skill `create-release`, que redacta la sección del CHANGELOG, pide confirmación y ejecuta [`scripts/create-release.sh`](scripts/create-release.sh). El script se puede lanzar desde cualquier directorio del repositorio y necesita `git`, `gh` autenticado y `uv`. Nunca hace merge, `push --force` ni borra ramas remotas.
+
+**Fase 1: preparar la release** (con el árbol de trabajo limpio):
+
+```bash
+# notas.md: sección de Keep a Changelog sin el título (### Añadido, ### Cambiado…),
+# fuera del repositorio o en una ruta ignorada, para no ensuciar el árbol.
+bash scripts/create-release.sh 0.2.0 12 /tmp/notas.md
+```
+
+Qué hace, en orden:
+
+1. **Valida sin efectos**: versión `X.Y.Z` mayor que el último tag `v*` (comparación semver), nº de issue numérico, fichero de notas con contenido, árbol limpio, `git`/`gh`/`uv` en el `PATH`, y que no existan ni el tag `vX.Y.Z` ni la rama `release/X.Y.Z` (local o en `origin`). Si algo falla, sale con error sin crear nada.
+2. **Crea `release/X.Y.Z` desde `origin/develop` e integra `origin/main`** (`Merge main en release/X.Y.Z`), para que la PR contra `main` no tenga conflictos y la PR contra `develop` devuelva lo que solo estaba en `main`. Si hay conflicto, aborta el merge, borra la rama local, vuelve a la rama inicial y no hace push: sincroniza antes `main` y `develop` con una PR.
+3. **Versiones**: primer `"version"` de `front/package.json` y `version` de `[project]` en `back/pyproject.toml`; después `uv lock` en `back/`. Commit `#<nº> :: Versión X.Y.Z`.
+4. **CHANGELOG.md**: inserta `## [X.Y.Z] - <fecha>` con las notas antes de la última versión y el enlace `[X.Y.Z]` a la GitHub Release (el repositorio sale de `gh repo view`). Commit `#<nº> :: CHANGELOG de la versión X.Y.Z`. La fecha es la de hoy (`date +%F`); la variable `RELEASE_DATE=AAAA-MM-DD` la sustituye (la usan los tests).
+5. **Push** de `release/X.Y.Z` (sin `--force`) y **dos PRs**: `#<nº> :: Release X.Y.Z` contra `main` y `#<nº> :: Release X.Y.Z en develop` contra `develop`, con la sección del CHANGELOG, `Refs #<nº>` y las instrucciones de merge. Muestra sus URLs y vuelve a la rama inicial.
+
+Si algo falla antes del push, el script deshace la rama local y vuelve a la rama inicial (p. ej. si `uv lock` no tiene red, se puede reintentar tal cual). Si falla después del push, la rama queda en `origin` y el mensaje indica qué PR falta crear.
+
+**Orden de merge (lo hace el humano):** ambas PRs con **«Create a merge commit»** (nunca squash ni rebase, para no romper la ascendencia), **primero la de `main`** (dispara el despliegue del front) y **después la de `develop`**.
+
+**Fase 2: tag y GitHub Release** (tras el merge en `main`):
+
+```bash
+bash scripts/create-release.sh tag 0.2.0
+```
+
+Comprueba que el tag no existe y que la PR de `release/0.2.0` contra `main` está mergeada; entonces ejecuta `gh release create v0.2.0 --target <SHA completo de origin/main> --title v0.2.0` con la sección `0.2.0` del `CHANGELOG.md` de `main` como notas (GitHub crea el tag `v0.2.0`). Recuerda mergear también la PR contra `develop` si sigue abierta.
+
+Pruebas del script (sin red ni GitHub: remoto `bare` local y `gh`/`uv` falsos):
+
+```bash
+bash scripts/tests/create_release_test.sh
+shellcheck scripts/create-release.sh scripts/tests/create_release_test.sh
+```
+
+## 11. Más información
 
 - [`docs/guides/deploy-dev.md`](../docs/guides/deploy-dev.md): guía de referencia completa (permisos, recuperación del estado del bootstrap, despliegue continuo…).
 - [`bootstrap/README.md`](bootstrap/README.md), [`modules/hosting/README.md`](modules/hosting/README.md), [`modules/ci-identity/README.md`](modules/ci-identity/README.md), [`modules/registry/README.md`](modules/registry/README.md), [`modules/run-service/README.md`](modules/run-service/README.md), [`envs/dev/README.md`](envs/dev/README.md): detalle de cada pieza de infraestructura.
