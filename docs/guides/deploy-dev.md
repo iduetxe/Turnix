@@ -616,7 +616,7 @@ Son los mismos pasos que ejecuta el job `workflows` de `ci.yml`.
 
 - Cambio de OpenSpec: [`openspec/changes/archive/2026-12-29-gcp-static-deploy/`](../../openspec/changes/archive/2026-12-29-gcp-static-deploy/) (`proposal.md`, `design.md`, `tasks.md`).
 - Cambio de OpenSpec del despliegue continuo: [`openspec/changes/archive/2026-12-29-front-deploy-pipeline/`](../../openspec/changes/archive/2026-12-29-front-deploy-pipeline/) (`proposal.md`, `design.md`, `tasks.md`).
-- Cambio de OpenSpec del esqueleto del back: [`openspec/changes/back-skeleton/`](../../openspec/changes/back-skeleton/) (`proposal.md`, `design.md`, `tasks.md`).
+- Cambio de OpenSpec del esqueleto del back: [`openspec/changes/archive/2026-12-29-back-skeleton/`](../../openspec/changes/archive/2026-12-29-back-skeleton/) (`proposal.md`, `design.md`, `tasks.md`).
 - Contratos entre componentes: [`docs/contracts/README.md`](../contracts/README.md).
 - Decisión de CI/CD: [ADR 0001](../adr/0001-ci-cd-github-actions-wif.md).
 - Reglas de infraestructura: [`arch/AGENTS.md`](../../arch/AGENTS.md).
