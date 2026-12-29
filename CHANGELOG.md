@@ -4,6 +4,33 @@ Todos los cambios relevantes de Turnix se documentan en este fichero.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [versionado semántico](https://semver.org/lang/es/). Cada versión se publica en `main` con el tag `vX.Y.Z` (GitFlow, ver [`AGENTS.md`](AGENTS.md)).
 
+## [0.2.0] - 2026-12-29
+
+Segunda versión: API del back desplegada en Cloud Run con su contrato OpenAPI, el front mostrando el estado del API y un proceso de releases automatizado.
+
+### Añadido
+
+- **Esqueleto del back** (#6, cambio `back-skeleton`):
+  - API FastAPI (Python 3.12, uv) con `GET /health` y `GET /api/v1/ping`, que devuelve `pong` y la versión desplegada.
+  - CORS limitado a los orígenes configurados.
+  - Imagen Docker sin root.
+  - Tests unitarios, de integración HTTP y de contrato.
+- **Contrato OpenAPI front ↔ back** (#6): `docs/contracts/openapi.yaml` se genera desde el back. El hook `pre-commit` rechaza los commits con el contrato desactualizado.
+- **Despliegue del back en `dev`** (#6):
+  - Módulos de Terraform `registry` (Artifact Registry) y `run-service` (Cloud Run), y servicio `turnix-dev-back` con una cuenta de servicio propia sin roles.
+  - Script `arch/scripts/deploy-back.sh` para construir la imagen en local, publicarla y desplegarla.
+- **Estado del API en el front** (#6): la página inicial llama a `/api/v1/ping` y muestra la respuesta, o un aviso si el API no responde. La URL base se configura con `VITE_API_BASE_URL`.
+- **Comprobaciones del back en CI** (#6): lint, tipos, tests y contrato en cada PR (`back-checks.yml`).
+- **Releases automatizadas** (#12, cambio `release-script`): skill `create-release` y script `arch/scripts/create-release.sh`.
+  - Crean `release/X.Y.Z` desde `develop` e integran `main`.
+  - Suben las versiones del front y del back y añaden la sección al `CHANGELOG.md`.
+  - Abren las PRs contra `main` y contra `develop` y, tras el merge, crean el tag y la GitHub Release.
+- **Especificaciones consolidadas** en `openspec/specs/`: `api-service`, `api-contract`, `api-deployment` y `web-api-status`.
+
+### Cambiado
+
+- **Despliegue continuo del front** (#6): exige la variable `BACK_API_URL` del entorno `dev` de GitHub y la pasa al build como `VITE_API_BASE_URL`.
+
 ## [0.1.0] - 2026-12-29
 
 Primera versión: base de despliegue en Google Cloud y esqueleto publicable del front, con despliegue continuo desde `main`.
@@ -23,4 +50,5 @@ Primera versión: base de despliegue en Google Cloud y esqueleto publicable del 
 - **Documentación**: arquitectura, [ADR 0001](docs/adr/0001-ci-cd-github-actions-wif.md) (CI/CD con GitHub Actions y WIF) y guía de despliegue de `dev` ([`docs/guides/deploy-dev.md`](docs/guides/deploy-dev.md)).
 - **Especificaciones consolidadas** en `openspec/specs/`: `infrastructure-bootstrap`, `web-hosting`, `web-app-shell` y `continuous-delivery`.
 
+[0.2.0]: https://github.com/iduetxe/Turnix/releases/tag/v0.2.0
 [0.1.0]: https://github.com/iduetxe/Turnix/releases/tag/v0.1.0
