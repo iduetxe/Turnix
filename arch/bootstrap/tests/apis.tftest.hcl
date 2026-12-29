@@ -1,6 +1,8 @@
 # Spec infrastructure-bootstrap: APIs base habilitadas y nunca deshabilitadas al destruir.
 # Spec continuous-delivery (identidad sin claves): iam, iamcredentials y sts para
 # Workload Identity Federation.
+# Spec api-deployment (design D8 de back-skeleton): run y artifactregistry para el
+# servicio Cloud Run del back y su repositorio de imágenes.
 mock_provider "google" {}
 
 variables {
@@ -23,9 +25,11 @@ run "base_apis_are_enabled" {
         "iam.googleapis.com",
         "iamcredentials.googleapis.com",
         "sts.googleapis.com",
+        "run.googleapis.com",
+        "artifactregistry.googleapis.com",
       ] : contains(keys(google_project_service.base), api)
     ])
-    error_message = "Deben habilitarse storage, serviceusage, cloudresourcemanager, firebase, firebasehosting, iam, iamcredentials y sts."
+    error_message = "Deben habilitarse storage, serviceusage, cloudresourcemanager, firebase, firebasehosting, iam, iamcredentials, sts, run y artifactregistry."
   }
 
   assert {

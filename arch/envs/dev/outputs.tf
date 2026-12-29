@@ -17,3 +17,13 @@ output "deploy_service_account_email" {
   description = "Service account de despliegue del front: valor de la variable GCP_DEPLOY_SERVICE_ACCOUNT del entorno dev de GitHub."
   value       = module.ci_identity.service_account_email
 }
+
+output "back_url" {
+  description = "URL del servicio Cloud Run del back de dev: valor de VITE_API_BASE_URL al publicar el front y de la variable BACK_API_URL del entorno dev de GitHub."
+  value       = module.back.url
+}
+
+output "back_image_repository" {
+  description = "Prefijo de las imágenes del repositorio de dev (<region>-docker.pkg.dev/<proyecto>/turnix-dev-images)."
+  value       = module.registry.repository_url
+}
