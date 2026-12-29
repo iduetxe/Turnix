@@ -7,7 +7,8 @@ locals {
 
   # APIs base para gestionar el estado remoto y Firebase Hosting (design D2 de
   # gcp-static-deploy) y para la identidad de despliegue sin claves con Workload
-  # Identity Federation (design D4 de front-deploy-pipeline).
+  # Identity Federation (design D4 de front-deploy-pipeline). Cloud Run y Artifact
+  # Registry para el back y sus imágenes (design D8 de back-skeleton).
   base_apis = toset([
     "serviceusage.googleapis.com",
     "cloudresourcemanager.googleapis.com",
@@ -17,6 +18,8 @@ locals {
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
     "sts.googleapis.com",
+    "run.googleapis.com",
+    "artifactregistry.googleapis.com",
   ])
 }
 

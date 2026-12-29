@@ -8,7 +8,7 @@ Infraestructura como código (Terraform) para desplegar Turnix en Google Cloud s
 
 Cloud Run (`back`, `solver`) · Cloud SQL PostgreSQL · Cloud Tasks · Firebase Hosting · Firebase Auth / Identity Platform · Secret Manager · Artifact Registry · VPC / conectividad privada · IAM · Logging/Monitoring.
 
-Y el CI/CD con **GitHub Actions** autenticado en Google Cloud con **Workload Identity Federation** (sin claves): comprobaciones en cada PR y despliegue del front desde `main` (spec `continuous-delivery`).
+Y el CI/CD con **GitHub Actions** autenticado en Google Cloud con **Workload Identity Federation** (sin claves): comprobaciones del front y del back en cada PR y despliegue del front desde `main` (spec `continuous-delivery`). El back se publica en Cloud Run con un script de `arch/` (spec `api-deployment`).
 
 ## Stack
 
@@ -34,13 +34,20 @@ arch/
 ├── envs/
 │   ├── dev/                  ← main.tf, variables.tf, terraform.tfvars, backend.tf
 │   └── prod/
+├── scripts/
+│   ├── deploy-back.sh        ← publica el back: docker build + push → gcloud run services update
+│   ├── create-release.sh     ← releases GitFlow: rama release/X.Y.Z + PRs a main y develop; tag tras el merge
+│   └── tests/
+│       ├── deploy_back_test.sh ← test con docker, gcloud y git falsos
+│       └── create_release_test.sh ← test con remoto bare local y gh/uv falsos
 └── bootstrap/                ← bucket de estado y APIs base (se aplica una sola vez, a mano)
 
 .github/                      ← CI/CD (responsabilidad de arch/)
 ├── workflows/
 │   ├── front-checks.yml      ← comprobaciones del front (workflow_call): única definición
-│   ├── ci.yml                ← PRs contra develop y main: jobs front y workflows; nunca despliega
-│   └── deploy-front.yml      ← push a main + workflow_dispatch: checks → deploy en dev
+│   ├── back-checks.yml       ← comprobaciones del back (workflow_call): ruff, mypy, pytest, contrato OpenAPI
+│   ├── ci.yml                ← PRs contra develop y main: jobs front, back y workflows; nunca despliega
+│   └── deploy-front.yml      ← push a main + workflow_dispatch: checks → deploy en dev (BACK_API_URL → VITE_API_BASE_URL)
 ├── scripts/
 │   └── verify-site.sh        ← verificación tras publicar (200 + <title> con Turnix)
 └── tests/
@@ -82,7 +89,8 @@ terraform -chdir=bootstrap plan -out=tfplan   # requiere credenciales y terrafor
 terraform -chdir=envs/dev init -backend-config=backend.hcl
 terraform -chdir=envs/dev plan -out=tfplan    # permitido; revisar el plan antes de pedir el apply
 
-# Verificación sin credenciales, en cada raíz/módulo (bootstrap, modules/hosting, modules/ci-identity, envs/dev)
+# Verificación sin credenciales, en cada raíz/módulo (bootstrap, modules/hosting, modules/ci-identity,
+# modules/registry, modules/run-service, envs/dev)
 terraform fmt -check -recursive
 terraform -chdir=bootstrap init -backend=false
 terraform -chdir=bootstrap validate
@@ -93,6 +101,12 @@ terraform -chdir=modules/hosting test
 terraform -chdir=modules/ci-identity init -backend=false
 terraform -chdir=modules/ci-identity validate
 terraform -chdir=modules/ci-identity test
+terraform -chdir=modules/registry init -backend=false
+terraform -chdir=modules/registry validate
+terraform -chdir=modules/registry test
+terraform -chdir=modules/run-service init -backend=false
+terraform -chdir=modules/run-service validate
+terraform -chdir=modules/run-service test
 terraform -chdir=envs/dev init -backend=false
 terraform -chdir=envs/dev validate
 terraform -chdir=envs/dev test
@@ -102,8 +116,19 @@ terraform -chdir=envs/dev test
 # directorio y, sin él, no carga el ruleset google en los subdirectorios.
 tflint --init && tflint --recursive --config "$(pwd)/.tflint.hcl"
 checkov -d .                  # o: trivy config .
-shellcheck envs/dev/tests/*.sh
-bash envs/dev/tests/import_test.sh   # import de Firebase y entradas de module.ci_identity en el plan
+shellcheck envs/dev/tests/*.sh scripts/*.sh scripts/tests/*.sh
+bash envs/dev/tests/import_test.sh   # import de Firebase y entradas de module.ci_identity y module.back en el plan
+bash scripts/tests/deploy_back_test.sh   # deploy-back.sh con docker, gcloud y git falsos
+bash scripts/tests/create_release_test.sh   # create-release.sh con remoto bare local y gh/uv falsos
+
+# Publicación del back en dev (requiere credenciales y aprobación del humano; ver README.md §4.1)
+gcloud auth configure-docker europe-southwest1-docker.pkg.dev
+bash scripts/deploy-back.sh <project_id> europe-southwest1 [version]
+
+# Releases (siempre mediante la skill create-release; ver README.md §10). Push y PRs reales:
+# solo con confirmación del humano. Nunca merge ni push --force.
+bash scripts/create-release.sh <X.Y.Z> <nº-issue> <fichero-changelog>   # rama release + PRs a main y develop
+bash scripts/create-release.sh tag <X.Y.Z>                              # tras el merge en main: tag + GitHub Release
 ```
 
 Workflows de CI/CD (desde la **raíz del repositorio**; `actionlint` es un binario de una release fijada, instalado fuera del repo, y el test estructural requiere PyYAML):

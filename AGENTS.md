@@ -210,12 +210,12 @@ Siempre se sigue **GitFlow**. **Prohibido hacer commit directamente en `main` o 
 | `main` | — | — | Producción. Solo recibe merges de `release/*` y `hotfix/*`, cada uno con tag `vX.Y.Z`. |
 | `develop` | `main` | — | Integración. Solo recibe merges de `feature/*`, `release/*` y `hotfix/*`. |
 | `feature/<nº-issue>-<slug>` | `develop` | `develop` | Una por tarea del GitHub Project (p. ej. `feature/12-solver-contracts`). |
-| `release/<X.Y.Z>` | `develop` | `main` y `develop` | Preparar una versión: solo correcciones, versionado y changelog. |
+| `release/<X.Y.Z>` | `develop` | `main` y `develop` | Preparar una versión: solo correcciones, versionado y changelog. Se crea **siempre** con la skill [`create-release`](.claude/skills/create-release/SKILL.md) (`arch/scripts/create-release.sh`), que abre las PRs contra `main` y `develop` y, tras el merge en `main`, crea el tag. |
 | `hotfix/<X.Y.Z>` | `main` | `main` y `develop` | Correcciones urgentes de producción. |
 
 - Antes de cualquier commit, el agente comprueba la rama actual (`git branch --show-current`). Si es `main` o `develop`, **se detiene** y crea o cambia a la rama de trabajo que corresponda.
 - **Hooks de Git versionados en `.githooks/`** que hacen cumplir estas reglas:
-  - `pre-commit`: rechaza commits en `main` y `develop`.
+  - `pre-commit`: rechaza commits en `main` y `develop`. Además, si el commit toca `back/` o `docs/contracts/openapi.yaml`, ejecuta `uv run --frozen python -m turnix_back.openapi_export --check` desde `back/` y rechaza el commit si el contrato está desactualizado; se regenera con `cd back && uv run python -m turnix_back.openapi_export` y se añade al commit. Requiere `uv` en el `PATH` (sin él, esos commits se rechazan). Detalle en [`docs/contracts/README.md`](docs/contracts/README.md).
   - `commit-msg`: rechaza mensajes que no sigan `#<nº-issue> :: <explicación>` o cuya primera línea supere 72 caracteres (se permiten los `Merge`/`Revert`/`fixup!` automáticos de Git).
   - Activación obligatoria, una vez por clon:
     ```bash

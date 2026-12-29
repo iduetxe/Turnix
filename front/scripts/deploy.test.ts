@@ -11,8 +11,10 @@ const FRONT_DIR = resolve(dirname(SCRIPT), '..');
 const BASH = '/bin/bash';
 const PROJECT_ID = 'turnix-dev-example';
 const SITE_ID = 'turnix-dev-web';
+const API_BASE_URL = 'https://turnix-dev-back-abc123-no.a.run.app';
 
 type FakeTools = { firebase?: boolean; pnpmExitCode?: number };
+type RunOptions = FakeTools & { env?: Record<string, string> };
 
 type RunResult = {
   status: number | null;
@@ -35,7 +37,7 @@ function installFakes({ firebase = true, pnpmExitCode = 0 }: FakeTools): void {
   // Solo builtins de bash: el PATH del script contiene únicamente binDir.
   writeExecutable(
     join(binDir, 'pnpm'),
-    `#!${BASH}\nprintf '%s|VITE_APP_ENV=%s|PWD=%s\\n' "$*" "\${VITE_APP_ENV-<unset>}" "$PWD" >> '${pnpmLog}'\nexit ${String(pnpmExitCode)}\n`,
+    `#!${BASH}\nprintf '%s|VITE_APP_ENV=%s|VITE_API_BASE_URL=%s|PWD=%s\\n' "$*" "\${VITE_APP_ENV-<unset>}" "\${VITE_API_BASE_URL-<unset>}" "$PWD" >> '${pnpmLog}'\nexit ${String(pnpmExitCode)}\n`,
   );
   if (firebase) {
     writeExecutable(
@@ -49,10 +51,13 @@ function readLines(path: string): string[] {
   return existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : [];
 }
 
-function runDeploy(args: string[], fakes: FakeTools = {}): RunResult {
+function runDeploy(
+  args: string[],
+  { env = { VITE_API_BASE_URL: API_BASE_URL }, ...fakes }: RunOptions = {},
+): RunResult {
   installFakes(fakes);
   const result = spawnSync(BASH, [SCRIPT, ...args], {
-    env: { PATH: binDir, HOME: workDir },
+    env: { PATH: binDir, HOME: workDir, ...env },
     encoding: 'utf8',
   });
   return {
@@ -110,11 +115,31 @@ describe('scripts/deploy.sh', () => {
     expect(result.firebaseCalls).toEqual([]);
   });
 
+  it('termina con error nombrando VITE_API_BASE_URL y no construye ni publica cuando no está definida', () => {
+    const result = runDeploy([PROJECT_ID, SITE_ID], { env: {} });
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('VITE_API_BASE_URL');
+    expect(result.pnpmCalls).toEqual([]);
+    expect(result.firebaseCalls).toEqual([]);
+  });
+
+  it('termina con error nombrando VITE_API_BASE_URL y no construye ni publica cuando está vacía', () => {
+    const result = runDeploy([PROJECT_ID, SITE_ID], { env: { VITE_API_BASE_URL: '' } });
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('VITE_API_BASE_URL');
+    expect(result.pnpmCalls).toEqual([]);
+    expect(result.firebaseCalls).toEqual([]);
+  });
+
   it('construye con VITE_APP_ENV=dev por defecto y publica en el target web', () => {
     const result = runDeploy([PROJECT_ID, SITE_ID]);
 
     expect(result.status).toBe(0);
-    expect(result.pnpmCalls).toEqual([`build|VITE_APP_ENV=dev|PWD=${FRONT_DIR}`]);
+    expect(result.pnpmCalls).toEqual([
+      `build|VITE_APP_ENV=dev|VITE_API_BASE_URL=${API_BASE_URL}|PWD=${FRONT_DIR}`,
+    ]);
     expect(result.firebaseCalls).toEqual([
       `target:apply hosting web ${SITE_ID} --project ${PROJECT_ID}`,
       `deploy --only hosting:web --project ${PROJECT_ID} --non-interactive`,
@@ -125,7 +150,9 @@ describe('scripts/deploy.sh', () => {
     const result = runDeploy([PROJECT_ID, SITE_ID, 'prod']);
 
     expect(result.status).toBe(0);
-    expect(result.pnpmCalls).toEqual([`build|VITE_APP_ENV=prod|PWD=${FRONT_DIR}`]);
+    expect(result.pnpmCalls).toEqual([
+      `build|VITE_APP_ENV=prod|VITE_API_BASE_URL=${API_BASE_URL}|PWD=${FRONT_DIR}`,
+    ]);
   });
 });
 

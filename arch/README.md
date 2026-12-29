@@ -13,11 +13,13 @@ PROJECT_ID=turnix-dev-example
 
 ## 0. Qué se despliega
 
-El despliegue tiene tres piezas, que se ejecutan en este orden. La publicación del front puede hacerse a mano (paso 5) o la hace el pipeline de GitHub Actions en cada push a `main` (paso 6):
+El despliegue tiene cuatro piezas, que se ejecutan en este orden. El back se publica a mano con un script (paso 4.1). La publicación del front puede hacerse a mano (paso 5) o la hace el pipeline de GitHub Actions en cada push a `main` (paso 6):
 
 ```mermaid
 flowchart LR
-  B["bootstrap/<br/>APIs + bucket de estado<br/>(estado local)"] --> D["envs/dev/<br/>Firebase + site de Hosting<br/>+ identidad de despliegue (WIF)<br/>(estado en el bucket)"]
+  B["bootstrap/<br/>APIs + bucket de estado<br/>(estado local)"] --> D["envs/dev/<br/>Firebase + site de Hosting<br/>+ identidad de despliegue (WIF)<br/>+ Artifact Registry + Cloud Run del back<br/>(estado en el bucket)"]
+  D --> K["scripts/deploy-back.sh<br/>docker build + push<br/>→ gcloud run services update"]
+  K -. "back_url → VITE_API_BASE_URL" .-> F
   D --> F["../front/<br/>build de la app React<br/>(scripts/deploy.sh → firebase deploy)"]
   D -. "salidas → variables del entorno dev de GitHub" .-> G["../.github/<br/>deploy-front.yml<br/>(push a main)"]
   G --> F
@@ -26,10 +28,11 @@ flowchart LR
 | Paso | Carpeta | Qué crea | Con qué |
 |---|---|---|---|
 | 1 | [`bootstrap/`](bootstrap/) | Habilita las APIs base (incluidas `iam`, `iamcredentials` y `sts` para la federación de identidad) y crea el bucket `turnix-dev-tfstate`, donde se guarda el estado de Terraform de `dev`. | Terraform, estado local |
-| 2 | [`envs/dev/`](envs/dev/) | Activa Firebase en el proyecto (o lo importa si ya estaba activo) y crea el site de Hosting `turnix-dev-web` (módulo [`modules/hosting/`](modules/hosting/)), y la identidad de despliegue sin claves para GitHub Actions: pool `turnix-dev-github`, proveedor `github` restringido a este repositorio y a `main`, y service account `turnix-dev-front-deploy` (módulo [`modules/ci-identity/`](modules/ci-identity/)). | Terraform, estado remoto en el bucket |
+| 2 | [`envs/dev/`](envs/dev/) | Activa Firebase en el proyecto (o lo importa si ya estaba activo) y crea el site de Hosting `turnix-dev-web` (módulo [`modules/hosting/`](modules/hosting/)), la identidad de despliegue sin claves para GitHub Actions: pool `turnix-dev-github`, proveedor `github` restringido a este repositorio y a `main`, y service account `turnix-dev-front-deploy` (módulo [`modules/ci-identity/`](modules/ci-identity/)), el repositorio de imágenes `turnix-dev-images` (módulo [`modules/registry/`](modules/registry/)) y el servicio Cloud Run `turnix-dev-back` con su service account (módulo [`modules/run-service/`](modules/run-service/)). | Terraform, estado remoto en el bucket |
+| 2.1 | [`scripts/deploy-back.sh`](scripts/deploy-back.sh) | Construye la imagen del back ([`../back/`](../back/)) con Docker local, la sube a `turnix-dev-images` y la despliega en `turnix-dev-back`. | Docker + gcloud |
 | 3 | [`../front/`](../front/) | Compila la aplicación web (React) y publica el resultado en ese site con [`front/scripts/deploy.sh`](../front/scripts/deploy.sh): a mano o desde el pipeline ([`../.github/workflows/deploy-front.yml`](../.github/workflows/deploy-front.yml)). | Node + pnpm + Firebase CLI |
 
-**Qué NO hace:** no crea el proyecto GCP, ni la organización, ni la cuenta de facturación. El proyecto ya debe existir y tú aportas su ID. Tampoco despliega `back` ni `solver`. El `front` no lo publica Terraform: lo publica su propio script, fuera del estado (paso 5).
+**Qué NO hace:** no crea el proyecto GCP, ni la organización, ni la cuenta de facturación. El proyecto ya debe existir y tú aportas su ID. Tampoco despliega el `solver`, ni el back de forma continua (se publica a mano, paso 4.1). Ni el `front` ni las versiones del back los publica Terraform: lo hacen sus scripts, fuera del estado (pasos 4.1 y 5).
 
 ## 1. Requisitos
 
@@ -39,6 +42,7 @@ flowchart LR
 |---|---|---|
 | Terraform ≥ 1.9 | Crear la infraestructura | `terraform version` |
 | gcloud | Credenciales, facturación y comprobaciones | `gcloud version` |
+| Docker | Construir y subir la imagen del back (paso 4.1) | `docker version` |
 | Firebase CLI (`firebase-tools`) | Publicar el front | `firebase --version` |
 | Node 22 | Compilar el front | `node --version` |
 | pnpm (vía Corepack) | Instalar dependencias y compilar el front | `corepack enable pnpm && pnpm --version` |
@@ -48,7 +52,7 @@ flowchart LR
 
 ### 1.2. Permisos
 
-En un proyecto de `dev` personal lo más sencillo es ser **Owner**. Si no, necesitas los roles granulares que se detallan en [`docs/guides/deploy-dev.md` §2.3](../docs/guides/deploy-dev.md#23-permisos-en-el-proyecto-de-dev): habilitar APIs, administrar Storage y administrar Firebase.
+En un proyecto de `dev` personal lo más sencillo es ser **Owner**. Si no, necesitas los roles granulares que se detallan en [`docs/guides/deploy-dev.md` §2.3](../docs/guides/deploy-dev.md#23-permisos-en-el-proyecto-de-dev): habilitar APIs, administrar Storage y administrar Firebase; para el back, además, administrar Artifact Registry, Cloud Run y service accounts.
 
 ### 1.3. Facturación activa (plan Blaze)
 
@@ -145,7 +149,7 @@ Terraform lee y escribe el estado a través del enlace (el fichero `terraform.tf
 
 ## 3. Bootstrap (una sola vez por proyecto)
 
-**Qué hace:** habilita las APIs `serviceusage`, `cloudresourcemanager`, `storage`, `firebase`, `firebasehosting`, `iam`, `iamcredentials` y `sts` (las tres últimas, para la federación de identidad del pipeline), y crea el bucket `turnix-dev-tfstate` con versionado, acceso uniforme, acceso público bloqueado y protección contra borrado. Detalle en [`bootstrap/README.md`](bootstrap/README.md).
+**Qué hace:** habilita las APIs `serviceusage`, `cloudresourcemanager`, `storage`, `firebase`, `firebasehosting`, `iam`, `iamcredentials` y `sts` (estas tres, para la federación de identidad del pipeline), `run` y `artifactregistry` (back en Cloud Run y su repositorio de imágenes), y crea el bucket `turnix-dev-tfstate` con versionado, acceso uniforme, acceso público bloqueado y protección contra borrado. Detalle en [`bootstrap/README.md`](bootstrap/README.md).
 
 **Por qué va aparte:** este paso crea el bucket donde se guardará el estado de `dev`, así que no puede guardar su propio estado en él. Por eso usa **estado local**.
 
@@ -156,14 +160,16 @@ cp bootstrap/terraform.tfvars.example bootstrap/terraform.tfvars
 # Opción B: TF_VAR_project_id y TF_VAR_environment ya exportadas (paso 2.1); no crees terraform.tfvars.
 
 terraform -chdir=bootstrap init
-terraform -chdir=bootstrap plan -out=tfplan      # esperado: Plan: 9 to add, 0 to change, 0 to destroy
+terraform -chdir=bootstrap plan -out=tfplan      # esperado: Plan: 11 to add, 0 to change, 0 to destroy
 terraform -chdir=bootstrap apply tfplan          # solo con aprobación explícita
 terraform -chdir=bootstrap output state_bucket_name   # turnix-dev-tfstate
 ```
 
-Las 9 altas son las 8 APIs y el bucket.
+Las 11 altas son las 10 APIs y el bucket.
 
 **Re-aplicar el bootstrap por las nuevas APIs.** Si el bootstrap ya se aplicó antes de añadir `iam`, `iamcredentials` y `sts` (despliegue continuo), hay que repetir `plan` y `apply` con el mismo estado local. Es idempotente: el plan esperado es `Plan: 3 to add, 0 to change, 0 to destroy` (solo las tres APIs, sin tocar el bucket). Debe hacerse **antes** de aplicar `envs/dev`, porque el módulo `ci-identity` las necesita.
+
+**Re-aplicar el bootstrap para el back.** Igual con `run` y `artifactregistry` (cambio `back-skeleton`): si el bootstrap ya estaba aplicado, el plan esperado es `Plan: 2 to add, 0 to change, 0 to destroy` (solo esas dos APIs). Debe hacerse **antes** del `apply` de `envs/dev` que crea el repositorio de imágenes y el servicio del back.
 
 **Estado local:** queda en `bootstrap/terraform.tfstate` (o, con el paso 2.1, en `~/.config/turnix/bootstrap-dev.tfstate` a través del enlace). **No lo borres** y **no lo versiones**: ya está ignorado por git en [`.gitignore`](.gitignore). Si se pierde, consulta [`docs/guides/deploy-dev.md` §9](../docs/guides/deploy-dev.md#9-si-se-pierde-el-estado-local-del-bootstrap).
 
@@ -197,7 +203,7 @@ terraform -chdir=envs/dev init -reconfigure -backend-config="$HOME/.config/turni
 
 terraform -chdir=envs/dev plan -out=tfplan
 terraform -chdir=envs/dev apply tfplan           # solo con aprobación explícita
-terraform -chdir=envs/dev output                 # site_id, default_url, workload_identity_provider y deploy_service_account_email
+terraform -chdir=envs/dev output                 # site_id, default_url, workload_identity_provider, deploy_service_account_email, back_url y back_image_repository
 ```
 
 **Por qué `-reconfigure`:** si antes hiciste `init -backend=false` (paso 8) u otro `init` con otra configuración de backend, Terraform recordaría la anterior y pediría migrar el estado. `-reconfigure` usa la configuración de `backend.hcl` sin intentar migrar nada.
@@ -208,19 +214,61 @@ terraform -chdir=envs/dev output                 # site_id, default_url, workloa
 module.hosting.google_firebase_project.this will be imported
 module.hosting.google_firebase_hosting_site.this will be created
 module.ci_identity.google_iam_workload_identity_pool.github will be created
+module.registry.google_artifact_registry_repository.this will be created
+module.back.google_cloud_run_v2_service.this will be created
 ...
-Plan: 1 to import, 7 to add, 0 to change, 0 to destroy.
+Plan: 1 to import, 11 to add, 0 to change, 0 to destroy.
 ```
 
-Las 7 altas son el site y las 6 piezas de la identidad de despliegue: pool, proveedor, service account, binding `workloadIdentityUser` y los dos roles de proyecto (`firebasehosting.admin` y `serviceusage.serviceUsageConsumer`). Si el site ya estaba aplicado (despliegue anterior a este cambio), el plan muestra solo las **6 altas** de `module.ci_identity`, sin cambios ni destrucciones en el hosting.
+Las 11 altas son el site, las 6 piezas de la identidad de despliegue (pool, proveedor, service account, binding `workloadIdentityUser` y los dos roles de proyecto `firebasehosting.admin` y `serviceusage.serviceUsageConsumer`) y las 4 del back (repositorio `turnix-dev-images`, service account `turnix-dev-back`, servicio `turnix-dev-back` y binding `allUsers` con `roles/run.invoker`). Si el site y la identidad ya estaban aplicados (despliegue anterior al back), el plan muestra solo las **4 altas** del back, sin cambios ni destrucciones en lo demás.
 
-**El import:** [`envs/dev/imports.tf`](envs/dev/imports.tf) declara un bloque `import`. Su efecto es que, si Firebase ya existe, Terraform lo **adopta** en el estado en lugar de intentar crearlo. Sin el bloque, el apply fallaría con "already exists". Tras el primer apply el bloque ya no hace nada, así que es seguro dejarlo. Si Firebase no estaba activo, verás `8 to add`, y también es correcto.
+**El import:** [`envs/dev/imports.tf`](envs/dev/imports.tf) declara un bloque `import`. Su efecto es que, si Firebase ya existe, Terraform lo **adopta** en el estado en lugar de intentar crearlo. Sin el bloque, el apply fallaría con "already exists". Tras el primer apply el bloque ya no hace nada, así que es seguro dejarlo. Si Firebase no estaba activo, verás `12 to add`, y también es correcto.
 
-**El `site_id` es global** en todo Firebase. Si `turnix-dev-web` ya lo usa otro proyecto, el apply falla. En ese caso pon otro valor en `envs/dev/terraform.tfvars` (por ejemplo, `site_id = "turnix-dev-web-2"`), repite el `plan` y usa ese mismo valor en los pasos 5, 6 y 7. Solo se admiten minúsculas, dígitos y guiones.
+**El `site_id` es global** en todo Firebase. Si `turnix-dev-web` ya lo usa otro proyecto, el apply falla. En ese caso pon otro valor en `envs/dev/terraform.tfvars` (por ejemplo, `site_id = "turnix-dev-web-2"`), repite el `plan` y usa ese mismo valor en los pasos 5, 6 y 7. Solo se admiten minúsculas, dígitos y guiones. Los orígenes CORS del back (`CORS_ALLOWED_ORIGINS`) se derivan de ese `site_id`, así que se ajustan solos.
+
+**El back tras el primer `apply`:** el servicio `turnix-dev-back` se crea con la imagen pública `us-docker.pkg.dev/cloudrun/container/hello`, porque todavía no hay ninguna imagen en `turnix-dev-images`. Es público (`allUsers` con `roles/run.invoker`, la autenticación la hará la aplicación), escala a cero (`min_instance_count = 0`, máximo 2), usa `/health` como sonda de vida y recibe `CORS_ALLOWED_ORIGINS = "https://<site_id>.web.app,https://<site_id>.firebaseapp.com"`. Su service account `turnix-dev-back` no tiene roles todavía.
+
+### 4.1. Publicar el back en Cloud Run
+
+**Qué hace:** [`scripts/deploy-back.sh`](scripts/deploy-back.sh) `<project_id> <region> [version]` construye la imagen de [`../back/`](../back/) con Docker local para `linux/amd64` y `APP_VERSION=<version>`, la etiqueta como `<region>-docker.pkg.dev/<project_id>/turnix-dev-images/back:<version>`, la sube (`docker push`) y la despliega con `gcloud run services update turnix-dev-back --image ...`. La versión por defecto es el commit corto de Git (`git rev-parse --short HEAD`). Si un paso falla, los siguientes no se ejecutan. El script lee `back/` pero no lo modifica.
+
+**Por qué Docker local + push:** la imagen que se sube es exactamente la que se puede probar antes en local con `docker run` (ver [`back/README.md`](../back/README.md)). Terraform ignora los cambios de imagen que hace `gcloud` (`lifecycle.ignore_changes` en [`modules/run-service/`](modules/run-service/)), así que un `plan` posterior no vuelve a la imagen `hello`.
+
+**Preparación, una vez por máquina:** Docker debe poder subir al repositorio de la región con tus credenciales de `gcloud`:
+
+```bash
+gcloud auth configure-docker europe-southwest1-docker.pkg.dev
+```
+
+**Publicar** (desde `arch/`; el script localiza la raíz del repositorio por su propia ruta):
+
+```bash
+bash scripts/deploy-back.sh "$PROJECT_ID" europe-southwest1            # versión = commit corto de HEAD
+bash scripts/deploy-back.sh "$PROJECT_ID" europe-southwest1 3f2c1ab    # versión explícita
+```
+
+**Comprobar el back:**
+
+```bash
+BACK_URL="$(terraform -chdir=envs/dev output -raw back_url)"
+curl -sf "$BACK_URL/health"         # {"status":"ok"}
+curl -sf "$BACK_URL/api/v1/ping"    # {"message":"pong","version":"<versión publicada>"}
+```
+
+**Vuelta atrás del back:** vuelve a dirigir el tráfico a la revisión anterior o republica una versión previa con el script:
+
+```bash
+gcloud run revisions list --service turnix-dev-back --region europe-southwest1 --project "$PROJECT_ID"
+gcloud run services update-traffic turnix-dev-back --to-revisions <revision_anterior>=100 \
+  --region europe-southwest1 --project "$PROJECT_ID"                    # solo con aprobación explícita
+bash scripts/deploy-back.sh "$PROJECT_ID" europe-southwest1 <version_anterior>
+```
+
+Si faltan argumentos, `docker` o `gcloud`, o la versión no es una etiqueta de Docker válida, el script termina con error sin publicar nada.
 
 ## 5. Publicar el front
 
-**Qué hace:** [`front/scripts/deploy.sh`](../front/scripts/deploy.sh) valida los argumentos y comprueba que la Firebase CLI está instalada. Después compila la aplicación (`pnpm build`, con `VITE_APP_ENV` del entorno), asocia el *target* `web` de [`front/firebase.json`](../front/firebase.json) al site indicado (`firebase target:apply`) y publica `front/dist` con `firebase deploy --only hosting:web`. El `.firebaserc` que genera `target:apply` no se versiona. Los detalles están en [`front/README.md`](../front/README.md).
+**Qué hace:** [`front/scripts/deploy.sh`](../front/scripts/deploy.sh) valida los argumentos, exige `VITE_API_BASE_URL` (URL del back) en el entorno y comprueba que la Firebase CLI está instalada. Después compila la aplicación (`pnpm build`, con `VITE_APP_ENV` y `VITE_API_BASE_URL`), asocia el *target* `web` de [`front/firebase.json`](../front/firebase.json) al site indicado (`firebase target:apply`) y publica `front/dist` con `firebase deploy --only hosting:web`. El `.firebaserc` que genera `target:apply` no se versiona. Los detalles están en [`front/README.md`](../front/README.md).
 
 **Por qué fuera de Terraform:** el contenido no forma parte de la infraestructura. Terraform crea el site y el `front` publica su build; así una nueva versión de la app no toca el estado de Terraform, y `arch/` no depende del build del `front`.
 
@@ -235,14 +283,15 @@ corepack enable pnpm
 
 ```bash
 SITE_ID="$(terraform -chdir=envs/dev output -raw site_id)"   # normalmente turnix-dev-web
-(cd ../front && bash scripts/deploy.sh "$PROJECT_ID" "$SITE_ID")
+BACK_URL="$(terraform -chdir=envs/dev output -raw back_url)" # URL *.run.app del back
+(cd ../front && VITE_API_BASE_URL="$BACK_URL" bash scripts/deploy.sh "$PROJECT_ID" "$SITE_ID")
 ```
 
-Si faltan argumentos o la Firebase CLI, el script termina con error sin publicar nada. Los mensajes concretos están en [`front/README.md`](../front/README.md).
+Si faltan argumentos, `VITE_API_BASE_URL` o la Firebase CLI, el script termina con error sin publicar nada. Los mensajes concretos están en [`front/README.md`](../front/README.md).
 
 ## 6. Despliegue continuo desde `main`
 
-**Qué hace:** en cada push a `main` (merge de `release/*` o `hotfix/*`), [`deploy-front.yml`](../.github/workflows/deploy-front.yml) repite las comprobaciones del front y, solo si pasan, publica en el site de `dev` con el mismo `front/scripts/deploy.sh` y verifica la URL. En cada PR contra `develop` o `main`, [`ci.yml`](../.github/workflows/ci.yml) ejecuta las comprobaciones sin desplegar.
+**Qué hace:** en cada push a `main` (merge de `release/*` o `hotfix/*`), [`deploy-front.yml`](../.github/workflows/deploy-front.yml) repite las comprobaciones del front y, solo si pasan, publica en el site de `dev` con el mismo `front/scripts/deploy.sh` (con `VITE_API_BASE_URL` tomada de la variable `BACK_API_URL` del entorno `dev` de GitHub) y verifica la URL. En cada PR contra `develop` o `main`, [`ci.yml`](../.github/workflows/ci.yml) ejecuta sin desplegar las comprobaciones del front, las del back (job `back`, [`back-checks.yml`](../.github/workflows/back-checks.yml): `ruff`, `mypy`, `pytest` y contrato OpenAPI al día) y las de los propios workflows. El back no tiene despliegue continuo: se publica a mano (paso 4.1).
 
 **Por qué sin claves:** el pipeline se autentica con Workload Identity Federation. GitHub emite un token OIDC de corta duración, el proveedor `github` solo lo acepta si viene de este repositorio (por id numérico) y de `refs/heads/main`, y el job suplanta la SA `turnix-dev-front-deploy`. No hay ninguna clave en GitHub ni en el repositorio.
 
@@ -259,6 +308,12 @@ gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --env dev --body "$(terraform -ch
 gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --env dev --body "$(terraform -chdir=envs/dev output -raw deploy_service_account_email)"
 ```
 
+4. Tras publicar el back por primera vez (paso 4.1) y **antes del siguiente merge en `main`**, crear la variable `BACK_API_URL` con la URL del back. Sin ella, `deploy-front.yml` falla antes de autenticarse con un error que nombra `BACK_API_URL`:
+
+```bash
+gh variable set BACK_API_URL --env dev --body "$(terraform -chdir=envs/dev output -raw back_url)"
+```
+
 El primer despliegue, la protección recomendada de ramas, el diagnóstico y la vuelta atrás del pipeline se explican en la sección de despliegue continuo de [`docs/guides/deploy-dev.md`](../docs/guides/deploy-dev.md).
 
 > El pool de Workload Identity queda 30 días en *soft delete* si se destruye y su id no se puede reutilizar mientras tanto: no destruyas `module.ci_identity` salvo necesidad ([`modules/ci-identity/README.md`](modules/ci-identity/README.md)).
@@ -272,6 +327,8 @@ curl -s "https://${SITE_ID}.web.app" | grep -o '<title>[^<]*'
 # 2) Una ruta profunda también responde 200: el rewrite SPA (** → /index.html) funciona
 curl -s -o /dev/null -w '%{http_code}\n' "https://${SITE_ID}.web.app/cualquier/ruta"
 ```
+
+Y el back (paso 4.1): `curl -sf "$BACK_URL/health"` y `curl -sf "$BACK_URL/api/v1/ping"`. Al abrir el front en el navegador, la página muestra el estado del API («API: pong (versión …)») y la consola no muestra errores de CORS.
 
 **Por qué la segunda comprobación:** el front es una SPA y las rutas las resuelve React en el navegador. Si el rewrite de `front/firebase.json` no estuviera aplicado, una URL como `/cualquier/ruta` daría 404 al recargar la página.
 
@@ -294,15 +351,23 @@ terraform -chdir=modules/hosting test
 terraform -chdir=modules/ci-identity init -backend=false
 terraform -chdir=modules/ci-identity validate
 terraform -chdir=modules/ci-identity test
+terraform -chdir=modules/registry init -backend=false
+terraform -chdir=modules/registry validate
+terraform -chdir=modules/registry test
+terraform -chdir=modules/run-service init -backend=false
+terraform -chdir=modules/run-service validate
+terraform -chdir=modules/run-service test
 terraform -chdir=envs/dev init -backend=false
 terraform -chdir=envs/dev validate
 terraform -chdir=envs/dev test
-bash envs/dev/tests/import_test.sh               # el plan importa Firebase en lugar de crearlo y configura ci_identity
+bash envs/dev/tests/import_test.sh               # el plan importa Firebase en lugar de crearlo y configura ci_identity y el back
+bash scripts/tests/deploy_back_test.sh           # deploy-back.sh con docker, gcloud y git falsos
+bash scripts/tests/create_release_test.sh        # create-release.sh con remoto bare local y gh/uv falsos
 
 # --config con ruta absoluta: sin él, tflint --recursive no carga el ruleset google en los subdirectorios
 tflint --init && tflint --recursive --config "$(pwd)/.tflint.hcl"
 checkov -d .
-shellcheck envs/dev/tests/*.sh
+shellcheck envs/dev/tests/*.sh scripts/*.sh scripts/tests/*.sh
 ```
 
 Los workflows de CI/CD se comprueban desde la raíz del repositorio (`cd ..`), con `actionlint` instalado de una release fijada:
@@ -314,20 +379,61 @@ bash .github/tests/verify_site_test.sh
 shellcheck .github/scripts/*.sh .github/tests/*.sh
 ```
 
-Los tests usan proveedores simulados (`mock_provider`) y `command = plan`, así que no necesitan credenciales. Las pruebas del script de publicación viven en `front/` (ver [`front/README.md`](../front/README.md)). Después de esto, vuelve a hacer `init -reconfigure` con tu `-backend-config` (`backend.hcl` o `"$HOME/.config/turnix/backend-dev.hcl"`) en `envs/dev` antes del siguiente plan real (paso 4).
+Los tests usan proveedores simulados (`mock_provider`) y `command = plan`, así que no necesitan credenciales. Las pruebas del script de publicación del front viven en `front/` (ver [`front/README.md`](../front/README.md)). Después de esto, vuelve a hacer `init -reconfigure` con tu `-backend-config` (`backend.hcl` o `"$HOME/.config/turnix/backend-dev.hcl"`) en `envs/dev` antes del siguiente plan real (paso 4).
 
 ## 9. Vuelta atrás y avisos
 
 - **Lee siempre el plan.** Si aparece algún `destroy` o un reemplazo (`-/+`, `must be replaced`), **para** y consúltalo antes de aplicar. Así lo exigen los guardrails de [`AGENTS.md`](AGENTS.md).
 - **Parar el despliegue continuo:** `gh workflow disable deploy-front.yml`. Para revocar el acceso del pipeline a Google Cloud, se quita el binding `workloadIdentityUser` (con aprobación).
+- **Volver a una versión anterior del back:** `gcloud run services update-traffic` a la revisión anterior o republicar con `scripts/deploy-back.sh` (paso 4.1).
 - **Retirar el front publicado:** `firebase hosting:disable --site "$SITE_ID" --project "$PROJECT_ID"` deja de servir el contenido y mantiene el site.
-- **Destruir `dev`** (solo con aprobación explícita): `terraform -chdir=envs/dev destroy`. El site tiene `deletion_policy = "DELETE"`: se **borra**, y su `site_id` puede no quedar libre para reutilizarlo enseguida.
+- **Destruir `dev`** (solo con aprobación explícita): `terraform -chdir=envs/dev destroy`. El site tiene `deletion_policy = "DELETE"`: se **borra**, y su `site_id` puede no quedar libre para reutilizarlo enseguida. El servicio del back tiene `deletion_protection = false` en `dev` y también se borra; el repositorio `turnix-dev-images` se borra con sus imágenes.
 - **El bucket de estado no se destruye:** tiene `prevent_destroy = true`, y Terraform se niega a generar un plan que lo elimine. Es intencionado: perderlo supondría perder el estado de `dev`. Las APIs tampoco se deshabilitan al destruir (`disable_on_destroy = false`).
 
-## 10. Más información
+## 10. Crear una release
+
+Las releases siguen GitFlow (`release/<X.Y.Z>` sale de `develop` y vuelve a `main` **y** a `develop`) y se crean siempre con la skill `create-release`, que redacta la sección del CHANGELOG, pide confirmación y ejecuta [`scripts/create-release.sh`](scripts/create-release.sh). El script se puede lanzar desde cualquier directorio del repositorio y necesita `git`, `gh` autenticado y `uv`. Nunca hace merge, `push --force` ni borra ramas remotas.
+
+**Fase 1: preparar la release** (con el árbol de trabajo limpio):
+
+```bash
+# notas.md: sección de Keep a Changelog sin el título (### Añadido, ### Cambiado…),
+# fuera del repositorio o en una ruta ignorada, para no ensuciar el árbol.
+bash scripts/create-release.sh 0.2.0 12 /tmp/notas.md
+```
+
+Qué hace, en orden:
+
+1. **Valida sin efectos**: versión `X.Y.Z` mayor que el último tag `v*` (comparación semver), nº de issue numérico, fichero de notas con contenido, árbol limpio, `git`/`gh`/`uv` en el `PATH`, y que no existan ni el tag `vX.Y.Z` ni la rama `release/X.Y.Z` (local o en `origin`). Si algo falla, sale con error sin crear nada.
+2. **Crea `release/X.Y.Z` desde `origin/develop` e integra `origin/main`** (`Merge main en release/X.Y.Z`), para que la PR contra `main` no tenga conflictos y la PR contra `develop` devuelva lo que solo estaba en `main`. Si hay conflicto, aborta el merge, borra la rama local, vuelve a la rama inicial y no hace push: sincroniza antes `main` y `develop` con una PR.
+3. **Versiones**: primer `"version"` de `front/package.json` y `version` de `[project]` en `back/pyproject.toml`; después `uv lock` en `back/`. Commit `#<nº> :: Versión X.Y.Z`.
+4. **CHANGELOG.md**: inserta `## [X.Y.Z] - <fecha>` con las notas antes de la última versión y el enlace `[X.Y.Z]` a la GitHub Release (el repositorio sale de `gh repo view`). Commit `#<nº> :: CHANGELOG de la versión X.Y.Z`. La fecha es la de hoy (`date +%F`); la variable `RELEASE_DATE=AAAA-MM-DD` la sustituye (la usan los tests).
+5. **Push** de `release/X.Y.Z` (sin `--force`) y **dos PRs**: `#<nº> :: Release X.Y.Z` contra `main` y `#<nº> :: Release X.Y.Z en develop` contra `develop`, con la sección del CHANGELOG, `Refs #<nº>` y las instrucciones de merge. Muestra sus URLs y vuelve a la rama inicial.
+
+Si algo falla antes del push, el script deshace la rama local y vuelve a la rama inicial (p. ej. si `uv lock` no tiene red, se puede reintentar tal cual). Si falla después del push, la rama queda en `origin` y el mensaje indica qué PR falta crear.
+
+**Orden de merge (lo hace el humano):** ambas PRs con **«Create a merge commit»** (nunca squash ni rebase, para no romper la ascendencia), **primero la de `main`** (dispara el despliegue del front) y **después la de `develop`**.
+
+**Fase 2: tag y GitHub Release** (tras el merge en `main`):
+
+```bash
+bash scripts/create-release.sh tag 0.2.0
+```
+
+Comprueba que el tag no existe y que la PR de `release/0.2.0` contra `main` está mergeada; entonces ejecuta `gh release create v0.2.0 --target <SHA completo de origin/main> --title v0.2.0` con la sección `0.2.0` del `CHANGELOG.md` de `main` como notas (GitHub crea el tag `v0.2.0`). Recuerda mergear también la PR contra `develop` si sigue abierta.
+
+Pruebas del script (sin red ni GitHub: remoto `bare` local y `gh`/`uv` falsos):
+
+```bash
+bash scripts/tests/create_release_test.sh
+shellcheck scripts/create-release.sh scripts/tests/create_release_test.sh
+```
+
+## 11. Más información
 
 - [`docs/guides/deploy-dev.md`](../docs/guides/deploy-dev.md): guía de referencia completa (permisos, recuperación del estado del bootstrap, despliegue continuo…).
-- [`bootstrap/README.md`](bootstrap/README.md), [`modules/hosting/README.md`](modules/hosting/README.md), [`modules/ci-identity/README.md`](modules/ci-identity/README.md), [`envs/dev/README.md`](envs/dev/README.md): detalle de cada pieza de infraestructura.
+- [`bootstrap/README.md`](bootstrap/README.md), [`modules/hosting/README.md`](modules/hosting/README.md), [`modules/ci-identity/README.md`](modules/ci-identity/README.md), [`modules/registry/README.md`](modules/registry/README.md), [`modules/run-service/README.md`](modules/run-service/README.md), [`envs/dev/README.md`](envs/dev/README.md): detalle de cada pieza de infraestructura.
 - [`../docs/adr/0001-ci-cd-github-actions-wif.md`](../docs/adr/0001-ci-cd-github-actions-wif.md): decisión de CI/CD con GitHub Actions y Workload Identity Federation.
 - [`front/README.md`](../front/README.md): cómo se compila, prueba y publica el front.
+- [`back/README.md`](../back/README.md): cómo se ejecuta el back en local (proceso y contenedor).
 - [`AGENTS.md`](AGENTS.md): reglas, convenciones y guardrails de `arch/`.

@@ -1,0 +1,61 @@
+openapi: 3.1.0
+info:
+  title: Turnix API
+  version: 0.1.0
+servers:
+- url: /
+paths:
+  /health:
+    get:
+      tags:
+      - health
+      summary: Get Health
+      operationId: getHealth
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+      security: []
+  /api/v1/ping:
+    get:
+      tags:
+      - ping
+      summary: Get Ping
+      operationId: getPing
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PingResponse'
+      security: []
+components:
+  schemas:
+    HealthResponse:
+      properties:
+        status:
+          type: string
+          const: ok
+          title: Status
+      type: object
+      required:
+      - status
+      title: HealthResponse
+    PingResponse:
+      properties:
+        message:
+          type: string
+          const: pong
+          title: Message
+        version:
+          type: string
+          title: Version
+      type: object
+      required:
+      - message
+      - version
+      title: PingResponse

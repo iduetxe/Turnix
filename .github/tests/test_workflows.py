@@ -18,15 +18,17 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 
 FRONT_CHECKS = "front-checks.yml"
+BACK_CHECKS = "back-checks.yml"
 CI = "ci.yml"
 DEPLOY = "deploy-front.yml"
-ALL_WORKFLOWS = (FRONT_CHECKS, CI, DEPLOY)
+ALL_WORKFLOWS = (FRONT_CHECKS, BACK_CHECKS, CI, DEPLOY)
 
 DEPLOY_VARS = (
     "GCP_PROJECT_ID",
     "FIREBASE_SITE_ID",
     "GCP_WORKLOAD_IDENTITY_PROVIDER",
     "GCP_DEPLOY_SERVICE_ACCOUNT",
+    "BACK_API_URL",
 )
 
 # owner/repo[/path]@<sha de 40 hex>  # vX.Y.Z
@@ -170,6 +172,65 @@ class FrontChecksTest(unittest.TestCase):
         self.assertNotIn("google-github-actions/auth", text)
 
 
+class BackChecksTest(unittest.TestCase):
+    """Design D13 de back-skeleton: comprobaciones del back reutilizables."""
+
+    def setUp(self):
+        self.wf = load(BACK_CHECKS)
+        jobs = self.wf["jobs"]
+        self.assertEqual(len(jobs), 1)
+        self.job = next(iter(jobs.values()))
+
+    def test_only_reusable(self):
+        self.assertEqual(trigger_names(self.wf), {"workflow_call"})
+
+    def test_top_level_permissions_read_only_without_id_token(self):
+        self.assertEqual(self.wf.get("permissions"), {"contents": "read"})
+        self.assertFalse(permissions_have_id_token(self.job.get("permissions")))
+
+    def test_runs_back_commands_in_order_inside_back(self):
+        workdir = self.job.get("defaults", {}).get("run", {}).get("working-directory")
+        self.assertEqual(workdir, "back")
+        expected = [
+            "uv sync --frozen",
+            "uv run ruff check .",
+            "uv run ruff format --check .",
+            "uv run mypy src",
+            "uv run pytest",
+            "uv run python -m turnix_back.openapi_export --check",
+        ]
+        runs = [str(step.get("run", "")).strip() for step in steps(self.job) if "run" in step]
+        positions = []
+        for command in expected:
+            self.assertIn(command, runs, f"falta el paso '{command}'")
+            positions.append(runs.index(command))
+        self.assertEqual(positions, sorted(positions), "los pasos no están en el orden esperado")
+
+    def test_checkout_without_persisted_credentials(self):
+        idx = step_index(self.job, lambda s: str(s.get("uses", "")).startswith("actions/checkout@"))
+        self.assertGreaterEqual(idx, 0, "falta actions/checkout")
+        self.assertIs(steps(self.job)[idx]["with"]["persist-credentials"], False)
+
+    def test_uses_setup_uv_with_pinned_uv_version(self):
+        idx = step_index(self.job, lambda s: str(s.get("uses", "")).startswith("astral-sh/setup-uv@"))
+        self.assertGreaterEqual(idx, 0, "falta astral-sh/setup-uv")
+        self.assertRegex(str(steps(self.job)[idx].get("with", {}).get("version", "")),
+                         r"^\d+\.\d+\.\d+$", "uv con versión exacta")
+        checkout_idx = step_index(
+            self.job, lambda s: str(s.get("uses", "")).startswith("actions/checkout@")
+        )
+        sync_idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == "uv sync --frozen")
+        self.assertLess(checkout_idx, idx)
+        self.assertLess(idx, sync_idx)
+
+    def test_no_id_token_and_no_deploy(self):
+        text = raw(BACK_CHECKS)
+        self.assertNotIn("id-token", text)
+        self.assertNotIn("deploy", text)
+        self.assertNotIn("google-github-actions/auth", text)
+        self.assertNotIn("gcloud", text)
+
+
 class CiTest(unittest.TestCase):
     def setUp(self):
         self.wf = load(CI)
@@ -179,10 +240,12 @@ class CiTest(unittest.TestCase):
         branches = triggers(self.wf)["pull_request"]["branches"]
         self.assertEqual(sorted(branches), ["develop", "main"])
 
-    def test_jobs_front_and_workflows(self):
+    def test_jobs_front_back_and_workflows(self):
         jobs = self.wf["jobs"]
-        self.assertEqual(set(jobs), {"front", "workflows"})
+        self.assertEqual(set(jobs), {"front", "back", "workflows"})
         self.assertEqual(jobs["front"]["uses"], "./.github/workflows/front-checks.yml")
+        self.assertEqual(jobs["back"]["uses"], "./.github/workflows/back-checks.yml")
+        self.assertNotIn("permissions", jobs["back"], "el job back hereda contents: read")
 
     def test_workflows_job_validates_workflows(self):
         job = self.wf["jobs"]["workflows"]
@@ -253,7 +316,7 @@ class DeployFrontTest(unittest.TestCase):
             with self.subTest(var=var):
                 self.assertEqual(env.get(var), "${{ vars.%s }}" % var)
 
-    def test_validates_the_four_vars_before_authenticating(self):
+    def test_validates_all_vars_before_authenticating(self):
         validate_idx = step_index(
             self.deploy, lambda s: all(v in str(s.get("run", "")) for v in DEPLOY_VARS)
         )
@@ -261,7 +324,7 @@ class DeployFrontTest(unittest.TestCase):
             self.deploy,
             lambda s: str(s.get("uses", "")).startswith("google-github-actions/auth@"),
         )
-        self.assertGreaterEqual(validate_idx, 0, "falta el paso que valida las cuatro variables")
+        self.assertGreaterEqual(validate_idx, 0, "falta el paso que valida las variables")
         self.assertGreaterEqual(auth_idx, 0, "falta google-github-actions/auth")
         self.assertLess(validate_idx, auth_idx)
         self.assertIn("exit 1", steps(self.deploy)[validate_idx]["run"])
@@ -303,6 +366,19 @@ class DeployFrontTest(unittest.TestCase):
         self.assertGreaterEqual(verify_idx, 0, "falta la verificación con verify-site.sh")
         self.assertLess(auth_idx, deploy_idx)
         self.assertLess(deploy_idx, verify_idx)
+
+    def test_publish_step_passes_back_api_url_as_vite_api_base_url(self):
+        """Design D13 de back-skeleton: la URL del API llega al build del front."""
+        idx = step_index(
+            self.deploy,
+            lambda s: 'front/scripts/deploy.sh "$GCP_PROJECT_ID" "$FIREBASE_SITE_ID" dev'
+            in str(s.get("run", "")),
+        )
+        self.assertGreaterEqual(idx, 0, "falta la publicación con front/scripts/deploy.sh")
+        self.assertEqual(
+            steps(self.deploy)[idx].get("env", {}).get("VITE_API_BASE_URL"),
+            "${{ vars.BACK_API_URL }}",
+        )
 
     def test_no_hardcoded_environment_identifiers(self):
         text = raw(DEPLOY)
