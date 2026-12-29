@@ -36,8 +36,12 @@ Cada raíz/módulo (`bootstrap`, `modules/hosting`) tiene `tests/*.tftest.hcl` c
 ### D5. Valores reales fuera del repositorio
 `arch/.gitignore` ignora `terraform.tfvars`, `backend.hcl`, `.terraform/`, estado y planes dentro de `arch/`. Se versionan `terraform.tfvars.example` y `backend.hcl.example` con `turnix-dev-example`. El `site_id` es global en Firebase: por defecto `turnix-dev-web`, sobrescribible en `tfvars` si está ocupado.
 
+### D7. Importar Firebase si ya está activo
+El proyecto de `dev` ya tiene Firebase activo (se creó desde la consola de Firebase, con site por defecto `<project_id>`), y crear `google_firebase_project` fallaría con "already exists". `envs/dev` declara un bloque `import { to = module.hosting.google_firebase_project.this, id = "projects/${var.project_id}" }` (Terraform ≥ 1.5): queda en el código, revisable en la PR y es idempotente (tras el primer apply no hace nada). El módulo `hosting` sigue siendo genérico; el import vive en el entorno. El site por defecto no se gestiona: Turnix usa su propio site `turnix-dev-web`.
+*Alternativa:* `terraform import` manual antes del primer apply; descartada por ser un paso fácil de olvidar.
+
 ### D6. Región y ubicación
-Variable `region` (por defecto `europe-southwest1`) con `validation` que exige prefijo `europe-`. Firebase Hosting es una CDN global; sirve solo contenido estático público sin datos de Servicios, compatible con la regla de datos en la UE.
+Variable `region` (por defecto `europe-southwest1`) con `validation` contra una lista cerrada de regiones GCP en países de la UE (el prefijo `europe-` no basta: incluye Londres y Zúrich). Firebase Hosting es una CDN global; sirve solo contenido estático público sin datos de Servicios, compatible con la regla de datos en la UE.
 
 ### Dependencias nuevas (herramientas, no de aplicación)
 - **Terraform ≥ 1.9**, **tflint** + ruleset `google`, **checkov**: ya previstos en `arch/AGENTS.md`.

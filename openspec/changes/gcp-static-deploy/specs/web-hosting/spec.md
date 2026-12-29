@@ -18,6 +18,11 @@ El entorno `dev` SHALL activar Firebase sobre un proyecto GCP ya existente cuyo 
 - **WHEN** se genera el plan de `envs/dev` sin valor para `project_id`
 - **THEN** Terraform falla indicando que la variable `project_id` es obligatoria
 
+#### Scenario: Firebase ya activo en el proyecto
+- **GIVEN** `envs/dev` con `project_id = "turnix-dev-example"` y Firebase ya activado previamente en ese proyecto
+- **WHEN** se genera el plan
+- **THEN** el plan importa el proyecto Firebase existente en lugar de crearlo y no contiene ninguna destrucción ni reemplazo
+
 ### Requirement: Site de Firebase Hosting por entorno
 El módulo de hosting SHALL crear un site de Firebase Hosting con el identificador recibido y exponer como salidas el identificador del site y su URL por defecto. El módulo MUST NOT contener valores de entorno codificados.
 
