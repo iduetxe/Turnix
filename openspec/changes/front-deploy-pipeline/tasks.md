@@ -28,7 +28,7 @@
 ## 4. arch — Entorno `dev` (`arch/envs/dev/`) — spec `continuous-delivery` (depende de 3)
 
 - [x] 4.1 Ampliar `arch/envs/dev/tests/dev.tftest.hcl` (mocks): `module.ci_identity` se instancia con `environment = "dev"`, `github_repository_id` de la variable y `allowed_ref = "refs/heads/main"`, y existen las salidas `workload_identity_provider` y `deploy_service_account_email`; plan sin destrucciones del hosting. RED con `terraform -chdir=arch/envs/dev init -backend=false && terraform -chdir=arch/envs/dev test` → implementar `main.tf`, `variables.tf` (`github_repository_id` obligatoria), `outputs.tf`, `terraform.tfvars.example` (valor ficticio) y actualizar `.terraform.lock.hcl` si cambia → GREEN. Actualizar `arch/envs/dev/README.md` (salidas → variables del entorno `dev` de GitHub). — test: arch/envs/dev/tests/dev.tftest.hcl + arch/envs/dev/tests/import_test.sh (1 to import, 7 to add, 0 to destroy)
-- [ ] 4.2 (Solo si el humano facilita credenciales de `dev`) `terraform plan` de `arch/envs/dev` y resumen. Verificación: solo altas (pool, proveedor, SA, bindings), sin cambios ni destrucciones en el hosting.
+- [x] 4.2 (Solo si el humano facilita credenciales de `dev`) `terraform plan` de `arch/envs/dev` y resumen. Verificación: solo altas (pool, proveedor, SA, bindings), sin cambios ni destrucciones en el hosting. — verificado: plan real de envs/dev con backend GCS → 6 to add (pool, proveedor, SA, workloadIdentityUser y 2 roles), 0 to change, 0 to destroy; hosting sin cambios
 
 ## 5. arch — Verificación tras publicar (`.github/scripts/`) — spec `continuous-delivery`
 
