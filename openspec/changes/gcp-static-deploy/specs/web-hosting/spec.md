@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Aprovisionar Firebase Hosting en cada entorno de Turnix y publicar contenido estático de forma reproducible y verificable, como base del despliegue del front.
+Aprovisionar Firebase Hosting en cada entorno de Turnix y publicar el front de forma reproducible y verificable.
 
 ## ADDED Requirements
 
@@ -43,21 +43,30 @@ El módulo de hosting SHALL crear un site de Firebase Hosting con el identificad
 - **WHEN** se ejecuta `terraform init -backend-config=backend.hcl` en `envs/dev`
 - **THEN** Terraform usa el backend `gcs` con ese bucket y el prefijo `envs/dev`
 
-### Requirement: Página estática de prueba publicable
-El repositorio SHALL incluir una página estática de prueba y un procedimiento de publicación que la despliegue en el site de Firebase Hosting del entorno indicado, sin datos personales, clínicos ni secretos.
+### Requirement: Publicación del front en el site del entorno
+El repositorio SHALL incluir un procedimiento que construya la aplicación de `front/` y la publique en el site de Firebase Hosting del entorno indicado, sirviendo la SPA en cualquier ruta, sin secretos en el contenido publicado.
 
 #### Scenario: Publicación correcta
 - **GIVEN** la infraestructura de `dev` aplicada y el site `turnix-dev-web` existente
-- **WHEN** se ejecuta el script de publicación con el proyecto y el site de `dev`
-- **THEN** `https://turnix-dev-web.web.app` responde HTTP 200 con un HTML que contiene el texto `Turnix` y el entorno `dev`
+- **WHEN** se ejecuta el script de publicación de `front/` con el proyecto y el site de `dev`
+- **THEN** `https://turnix-dev-web.web.app` responde HTTP 200 con un HTML cuyo `<title>` contiene `Turnix`
+
+#### Scenario: Ruta profunda de la SPA
+- **GIVEN** el front publicado en `turnix-dev-web`
+- **WHEN** se pide `https://turnix-dev-web.web.app/cualquier/ruta`
+- **THEN** la respuesta es HTTP 200 con el mismo documento de la aplicación
 
 #### Scenario: Parámetros ausentes
 - **WHEN** se ejecuta el script de publicación sin indicar proyecto o site
-- **THEN** el script termina con código distinto de 0, muestra cómo usarlo y no invoca ningún despliegue
+- **THEN** el script termina con código distinto de 0, muestra cómo usarlo y no construye ni despliega nada
 
 #### Scenario: Herramienta no disponible
 - **WHEN** se ejecuta el script de publicación y la CLI de Firebase no está instalada
 - **THEN** el script termina con código distinto de 0 indicando que falta la CLI de Firebase
+
+#### Scenario: Build fallido
+- **WHEN** el build de `front/` falla durante la publicación
+- **THEN** el script termina con código distinto de 0 y no invoca ningún despliegue
 
 ### Requirement: Calidad y seguridad de la infraestructura
 Todo el código de `arch/` de este cambio SHALL pasar `terraform fmt -check`, `terraform validate`, `tflint`, `terraform test` y `checkov` sin hallazgos sin justificar.
@@ -67,9 +76,9 @@ Todo el código de `arch/` de este cambio SHALL pasar `terraform fmt -check`, `t
 - **THEN** todos terminan con éxito y cualquier regla de checkov omitida lleva su justificación en el código
 
 ### Requirement: Procedimiento de despliegue documentado
-La documentación SHALL describir el procedimiento completo para `dev`: requisitos previos, bootstrap, plan y apply de `envs/dev`, publicación de la página de prueba, comprobación y vuelta atrás.
+La documentación SHALL describir el procedimiento completo para `dev`: requisitos previos, bootstrap, plan y apply de `envs/dev`, publicación del front, comprobación y vuelta atrás.
 
 #### Scenario: Guía reproducible
 - **GIVEN** una persona con acceso al proyecto GCP de `dev` y las herramientas instaladas
 - **WHEN** sigue `docs/guides/deploy-dev.md` paso a paso
-- **THEN** obtiene la página de prueba servida en la URL del site sin pasos no documentados
+- **THEN** obtiene el front servido en la URL del site sin pasos no documentados
