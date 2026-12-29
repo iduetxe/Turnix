@@ -1,0 +1,163 @@
+// @vitest-environment node
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), 'deploy.sh');
+const FRONT_DIR = resolve(dirname(SCRIPT), '..');
+const BASH = '/bin/bash';
+const PROJECT_ID = 'turnix-dev-example';
+const SITE_ID = 'turnix-dev-web';
+
+type FakeTools = { firebase?: boolean; pnpmExitCode?: number };
+
+type RunResult = {
+  status: number | null;
+  output: string;
+  firebaseCalls: string[];
+  pnpmCalls: string[];
+};
+
+let workDir: string;
+let binDir: string;
+let firebaseLog: string;
+let pnpmLog: string;
+
+function writeExecutable(path: string, content: string): void {
+  writeFileSync(path, content);
+  chmodSync(path, 0o755);
+}
+
+function installFakes({ firebase = true, pnpmExitCode = 0 }: FakeTools): void {
+  // Solo builtins de bash: el PATH del script contiene únicamente binDir.
+  writeExecutable(
+    join(binDir, 'pnpm'),
+    `#!${BASH}\nprintf '%s|VITE_APP_ENV=%s|PWD=%s\\n' "$*" "\${VITE_APP_ENV-<unset>}" "$PWD" >> '${pnpmLog}'\nexit ${String(pnpmExitCode)}\n`,
+  );
+  if (firebase) {
+    writeExecutable(
+      join(binDir, 'firebase'),
+      `#!${BASH}\nprintf '%s\\n' "$*" >> '${firebaseLog}'\nexit 0\n`,
+    );
+  }
+}
+
+function readLines(path: string): string[] {
+  return existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : [];
+}
+
+function runDeploy(args: string[], fakes: FakeTools = {}): RunResult {
+  installFakes(fakes);
+  const result = spawnSync(BASH, [SCRIPT, ...args], {
+    env: { PATH: binDir, HOME: workDir },
+    encoding: 'utf8',
+  });
+  return {
+    status: result.status,
+    output: `${result.stdout}${result.stderr}`,
+    firebaseCalls: readLines(firebaseLog),
+    pnpmCalls: readLines(pnpmLog),
+  };
+}
+
+describe('scripts/deploy.sh', () => {
+  beforeEach(() => {
+    workDir = mkdtempSync(join(tmpdir(), 'turnix-deploy-test-'));
+    binDir = join(workDir, 'bin');
+    spawnSync('/bin/mkdir', [binDir]);
+    firebaseLog = join(workDir, 'firebase.log');
+    pnpmLog = join(workDir, 'pnpm.log');
+  });
+
+  afterEach(() => {
+    rmSync(workDir, { recursive: true, force: true });
+  });
+
+  it('termina con error y muestra el uso cuando no recibe argumentos', () => {
+    const result = runDeploy([]);
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toMatch(/Uso:/);
+    expect(result.pnpmCalls).toEqual([]);
+    expect(result.firebaseCalls).toEqual([]);
+  });
+
+  it('termina con error y muestra el uso cuando falta el site', () => {
+    const result = runDeploy([PROJECT_ID]);
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toMatch(/Uso:/);
+    expect(result.pnpmCalls).toEqual([]);
+    expect(result.firebaseCalls).toEqual([]);
+  });
+
+  it('termina con error indicando la Firebase CLI cuando no está instalada', () => {
+    const result = runDeploy([PROJECT_ID, SITE_ID], { firebase: false });
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('Firebase CLI');
+    expect(result.pnpmCalls).toEqual([]);
+  });
+
+  it('termina con error y no despliega cuando el build falla', () => {
+    const result = runDeploy([PROJECT_ID, SITE_ID], { pnpmExitCode: 1 });
+
+    expect(result.status).not.toBe(0);
+    expect(result.pnpmCalls).toHaveLength(1);
+    expect(result.firebaseCalls).toEqual([]);
+  });
+
+  it('construye con VITE_APP_ENV=dev por defecto y publica en el target web', () => {
+    const result = runDeploy([PROJECT_ID, SITE_ID]);
+
+    expect(result.status).toBe(0);
+    expect(result.pnpmCalls).toEqual([`build|VITE_APP_ENV=dev|PWD=${FRONT_DIR}`]);
+    expect(result.firebaseCalls).toEqual([
+      `target:apply hosting web ${SITE_ID} --project ${PROJECT_ID}`,
+      `deploy --only hosting:web --project ${PROJECT_ID} --non-interactive`,
+    ]);
+  });
+
+  it('construye con el entorno indicado en el tercer argumento', () => {
+    const result = runDeploy([PROJECT_ID, SITE_ID, 'prod']);
+
+    expect(result.status).toBe(0);
+    expect(result.pnpmCalls).toEqual([`build|VITE_APP_ENV=prod|PWD=${FRONT_DIR}`]);
+  });
+});
+
+type HostingHeader = { source: string; headers: { key: string; value: string }[] };
+type HostingConfig = {
+  target?: string;
+  public?: string;
+  rewrites?: { source: string; destination: string }[];
+  headers?: HostingHeader[];
+};
+
+function cacheControlFor(hosting: HostingConfig, source: string): string | undefined {
+  return hosting.headers
+    ?.find((header) => header.source === source)
+    ?.headers.find((header) => header.key === 'Cache-Control')?.value;
+}
+
+describe('firebase.json', () => {
+  const config = JSON.parse(readFileSync(join(FRONT_DIR, 'firebase.json'), 'utf8')) as {
+    hosting: HostingConfig;
+  };
+
+  it('publica dist en el target web con fallback de SPA cuando se despliega', () => {
+    expect(config.hosting.target).toBe('web');
+    expect(config.hosting.public).toBe('dist');
+    expect(config.hosting.rewrites).toEqual([{ source: '**', destination: '/index.html' }]);
+  });
+
+  it('no cachea index.html y marca los assets como inmutables cuando se sirven', () => {
+    expect(cacheControlFor(config.hosting, '/index.html')).toBe('no-cache');
+    expect(cacheControlFor(config.hosting, '/assets/**')).toBe(
+      'public, max-age=31536000, immutable',
+    );
+  });
+});

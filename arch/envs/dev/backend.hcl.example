@@ -1,0 +1,3 @@
+# Copia este fichero a backend.hcl (ignorado por git) con el bucket creado por arch/bootstrap
+# y ejecuta: terraform init -backend-config=backend.hcl
+bucket = "turnix-dev-tfstate"

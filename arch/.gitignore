@@ -1,0 +1,16 @@
+# Terraform: directorios de trabajo, estado y planes (nunca se versionan)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+
+# Valores reales por entorno: solo se versionan los *.example
+terraform.tfvars
+backend.hcl
+
+# Los módulos no fijan versiones exactas: el lock se versiona solo en las raíces
+# (bootstrap/ y envs/<entorno>/).
+modules/**/.terraform.lock.hcl

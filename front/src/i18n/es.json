@@ -1,0 +1,7 @@
+{
+  "app": {
+    "title": "Turnix",
+    "tagline": "Cuadrantes de guardias y jornada ordinaria",
+    "environment": "Entorno: {{env}}"
+  }
+}
