@@ -42,6 +42,7 @@ Motivación en `proposal.md`; comportamiento en `specs/`.
 ### D4. Contrato OpenAPI generado desde el back
 - Módulo `turnix_back/openapi_export.py`, ejecutable con `uv run python -m turnix_back.openapi_export [--check] [--output PATH]` (por defecto `../docs/contracts/openapi.yaml`, relativo a `back/`).
 - Serializa `create_app().openapi()` con `yaml.safe_dump(sort_keys=False, allow_unicode=True)` y salto de línea final: determinista. `info.version` es la constante `API_CONTRACT_VERSION = "0.1.0"` (versión del contrato), **no** `APP_VERSION`, para que el resultado no dependa del entorno.
+- El documento declara `servers: [{url: "/"}]` y `security: []` en cada operación (hoy todas públicas), para que pase `@redocly/cli lint` sin errores con las reglas recomendadas sin relajarlas; Firebase Auth añadirá su `securityScheme` y cambiará `security` de las operaciones del router v1.
 - `--check` compara el texto generado con el fichero; si difiere o no existe imprime en stderr `docs/contracts/openapi.yaml está desactualizado. Regenéralo con: cd back && uv run python -m turnix_back.openapi_export` y sale con 1.
 - Orden en `tasks.md`: `docs` fija primero la convención (`docs/contracts/README.md`: el contrato se genera, no se edita a mano); el back implementa los endpoints y el exportador; después `docs` genera `openapi.yaml` con ese comando y lo valida con Redocly; por último el back añade el test de contrato (`tests/contract/test_openapi_in_sync.py`) que falla si difieren. Así ningún agente edita fuera de su carpeta y el contrato versionado es exactamente el generado.
 *Alternativa:* escribir `openapi.yaml` a mano y comparar semánticamente. Descartada: FastAPI añade detalles (`title` de cada propiedad, nombres de esquemas) que obligarían a normalizar, y la issue pide generarlo desde el back.
@@ -91,6 +92,7 @@ Por eso la publicación usa Docker local + push: la imagen probada en el nivel 2
 ### D11. Dependencias nuevas (back)
 - `fastapi[standard]`: framework fijado en `back/AGENTS.md`; el extra trae `uvicorn` (servidor del contenedor) y la CLI `fastapi dev`.
 - `pydantic-settings`: configuración por variables de entorno (`back/AGENTS.md`).
+- `uv_build` (solo backend de build en `pyproject.toml`, no dependencia de ejecución): instala el paquete para que `importlib.metadata` resuelva su versión.
 - `pyyaml`: serializar el contrato en YAML (`openapi.yaml`, formato de `docs/AGENTS.md`).
 - Desarrollo: `ruff`, `mypy`, `pytest`, `pytest-asyncio`, `httpx` (stack de `back/AGENTS.md`) y `types-PyYAML` (tipos de `pyyaml` para `mypy --strict`).
 Front y arch: ninguna dependencia nueva (providers `google` ya fijados).
