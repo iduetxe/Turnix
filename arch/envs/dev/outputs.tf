@@ -1,5 +1,5 @@
 output "site_id" {
-  description = "Identificador del site de Firebase Hosting de dev (argumento <site_id> de arch/smoke/deploy.sh)."
+  description = "Identificador del site de Firebase Hosting de dev (argumento <site_id> de front/scripts/deploy.sh)."
   value       = module.hosting.site_id
 }
 

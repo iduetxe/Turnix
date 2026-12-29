@@ -18,16 +18,16 @@ El despliegue tiene tres piezas, que se ejecutan en este orden:
 ```mermaid
 flowchart LR
   B["bootstrap/<br/>APIs + bucket de estado<br/>(estado local)"] --> D["envs/dev/<br/>Firebase + site de Hosting<br/>(estado en el bucket)"]
-  D --> S["smoke/<br/>página de prueba<br/>(firebase deploy)"]
+  D --> F["../front/<br/>build de la app React<br/>(scripts/deploy.sh → firebase deploy)"]
 ```
 
 | Paso | Carpeta | Qué crea | Con qué |
 |---|---|---|---|
 | 1 | [`bootstrap/`](bootstrap/) | Habilita las APIs base y crea el bucket `turnix-dev-tfstate`, donde se guarda el estado de Terraform de `dev`. | Terraform, estado local |
 | 2 | [`envs/dev/`](envs/dev/) | Activa Firebase en el proyecto (o lo importa si ya estaba activo) y crea el site de Hosting `turnix-dev-web`. Usa el módulo [`modules/hosting/`](modules/hosting/). | Terraform, estado remoto en el bucket |
-| 3 | [`smoke/`](smoke/) | Publica una página estática de prueba en ese site. | Firebase CLI |
+| 3 | [`../front/`](../front/) | Compila la aplicación web (React) y publica el resultado en ese site con [`front/scripts/deploy.sh`](../front/scripts/deploy.sh). | Node + pnpm + Firebase CLI |
 
-**Qué NO hace:** no crea el proyecto GCP, ni la organización, ni la cuenta de facturación. El proyecto ya debe existir y tú aportas su ID. Tampoco despliega `front`, `back` ni `solver`: la página de prueba solo sirve para validar el proceso de punta a punta.
+**Qué NO hace:** no crea el proyecto GCP, ni la organización, ni la cuenta de facturación. El proyecto ya debe existir y tú aportas su ID. Tampoco despliega `back` ni `solver`. El `front` no lo publica Terraform: lo publica su propio script, fuera del estado (paso 5).
 
 ## 1. Requisitos
 
@@ -37,7 +37,9 @@ flowchart LR
 |---|---|---|
 | Terraform ≥ 1.9 | Crear la infraestructura | `terraform version` |
 | gcloud | Credenciales, facturación y comprobaciones | `gcloud version` |
-| Firebase CLI (`firebase-tools`) | Publicar la página | `firebase --version` |
+| Firebase CLI (`firebase-tools`) | Publicar el front | `firebase --version` |
+| Node 22 | Compilar el front | `node --version` |
+| pnpm (vía Corepack) | Instalar dependencias y compilar el front | `corepack enable pnpm && pnpm --version` |
 | tflint, checkov, shellcheck | Verificación local de calidad (paso 7) | `tflint --version`, `checkov --version`, `shellcheck --version` |
 
 ### 1.2. Permisos
@@ -84,7 +86,7 @@ gcloud auth application-default set-quota-project "$PROJECT_ID"
 firebase login                                   # la Firebase CLI tiene su propia sesión
 ```
 
-En el resto de la guía el proyecto se pasa siempre de forma explícita: `project_id` en `terraform.tfvars` para Terraform y `--project` para `firebase` (lo hace `smoke/deploy.sh`).
+En el resto de la guía el proyecto se pasa siempre de forma explícita: `project_id` en `terraform.tfvars` para Terraform y `--project` para `firebase` (lo hace `front/scripts/deploy.sh`).
 
 ## 3. Bootstrap (una sola vez por proyecto)
 
@@ -148,32 +150,43 @@ Plan: 1 to import, 1 to add, 0 to change, 0 to destroy.
 
 **El `site_id` es global** en todo Firebase. Si `turnix-dev-web` ya lo usa otro proyecto, el apply falla. En ese caso pon otro valor en `envs/dev/terraform.tfvars` (por ejemplo, `site_id = "turnix-dev-web-2"`), repite el `plan` y usa ese mismo valor en los pasos 5 y 6. Solo se admiten minúsculas, dígitos y guiones.
 
-## 5. Publicar la página de prueba
+## 5. Publicar el front
 
-**Qué hace:** [`smoke/deploy.sh`](smoke/deploy.sh) valida los argumentos y comprueba que la Firebase CLI está instalada. Después genera `smoke/firebase.json` con el site indicado (no se versiona) y ejecuta `firebase deploy --only hosting --project <project_id>`. Así se publica [`smoke/public/`](smoke/public/).
+**Qué hace:** [`front/scripts/deploy.sh`](../front/scripts/deploy.sh) valida los argumentos y comprueba que la Firebase CLI está instalada. Después compila la aplicación (`pnpm build`, con `VITE_APP_ENV` del entorno), asocia el *target* `web` de [`front/firebase.json`](../front/firebase.json) al site indicado (`firebase target:apply`) y publica `front/dist` con `firebase deploy --only hosting:web`. El `.firebaserc` que genera `target:apply` no se versiona. Los detalles están en [`front/README.md`](../front/README.md).
 
-**Por qué fuera de Terraform:** el contenido no forma parte de la infraestructura. Así no se acopla al estado de Terraform, y el flujo es el mismo que usará el `front`.
+**Por qué fuera de Terraform:** el contenido no forma parte de la infraestructura. Terraform crea el site y el `front` publica su build; así una nueva versión de la app no toca el estado de Terraform, y `arch/` no depende del build del `front`.
+
+**Preparación, una vez por clon.** Corepack activa pnpm sin `sudo`, y las dependencias se instalan en `front/`:
+
+```bash
+corepack enable pnpm
+(cd ../front && pnpm install)
+```
+
+**Publicar.** El script se ejecuta desde `front/`, que es donde están `package.json` y `firebase.json`. Para no salir de `arch/`, se lanza en un subshell `( cd ../front && ... )`, que vuelve a `arch/` al terminar. El `site_id` se lee de la salida de Terraform, para usar siempre el site que se creó en el paso 4:
 
 ```bash
 SITE_ID="$(terraform -chdir=envs/dev output -raw site_id)"   # normalmente turnix-dev-web
-bash smoke/deploy.sh "$PROJECT_ID" "$SITE_ID"
+(cd ../front && bash scripts/deploy.sh "$PROJECT_ID" "$SITE_ID")
 ```
 
-Errores que puede dar el script (no publica nada en ninguno de ellos):
-
-- `Uso: deploy.sh <project_id> <site_id>`: falta algún argumento.
-- `Error: site_id no válido ...` o `Error: project_id no válido ...`: formato incorrecto.
-- `Error: no se encuentra la Firebase CLI (firebase) ...`: instala `firebase-tools`.
+Si faltan argumentos o la Firebase CLI, el script termina con error sin publicar nada. Los mensajes concretos están en [`front/README.md`](../front/README.md).
 
 ## 6. Comprobar
 
 ```bash
-curl -sf "https://${SITE_ID}.web.app" | grep Turnix && echo "OK"
+# 1) La página principal responde y su <title> contiene "Turnix"
+curl -s "https://${SITE_ID}.web.app" | grep -o '<title>[^<]*'
+
+# 2) Una ruta profunda también responde 200: el rewrite SPA (** → /index.html) funciona
+curl -s -o /dev/null -w '%{http_code}\n' "https://${SITE_ID}.web.app/cualquier/ruta"
 ```
 
-También puedes abrir `https://turnix-dev-web.web.app` en el navegador: debe mostrar "Turnix" y "Entorno: dev".
+**Por qué la segunda comprobación:** el front es una SPA y las rutas las resuelve React en el navegador. Si el rewrite de `front/firebase.json` no estuviera aplicado, una URL como `/cualquier/ruta` daría 404 al recargar la página.
 
-**No lo confundas con el site por defecto.** Al activar Firebase desde la consola se crea un site con el nombre del proyecto (`https://<project_id>.web.app`). Terraform no lo gestiona y no recibe la página de prueba. Turnix usa su propio site, `turnix-dev-web`.
+También puedes abrir `https://turnix-dev-web.web.app` en el navegador.
+
+**No lo confundas con el site por defecto.** Al activar Firebase desde la consola se crea un site con el nombre del proyecto (`https://<project_id>.web.app`). Terraform no lo gestiona y el front no se publica en él. Turnix usa su propio site, `turnix-dev-web`.
 
 ## 7. Verificación local sin credenciales
 
@@ -195,21 +208,21 @@ bash envs/dev/tests/import_test.sh               # el plan importa Firebase en l
 # --config con ruta absoluta: sin él, tflint --recursive no carga el ruleset google en los subdirectorios
 tflint --init && tflint --recursive --config "$(pwd)/.tflint.hcl"
 checkov -d .
-shellcheck smoke/*.sh smoke/tests/*.sh envs/dev/tests/*.sh
-bash smoke/tests/deploy_test.sh
+shellcheck envs/dev/tests/*.sh
 ```
 
-Los tests usan proveedores simulados (`mock_provider`) y `command = plan`, así que no necesitan credenciales. Después de esto, vuelve a hacer `init -reconfigure -backend-config=backend.hcl` en `envs/dev` antes del siguiente plan real (paso 4).
+Los tests usan proveedores simulados (`mock_provider`) y `command = plan`, así que no necesitan credenciales. Las pruebas del script de publicación viven en `front/` (ver [`front/README.md`](../front/README.md)). Después de esto, vuelve a hacer `init -reconfigure -backend-config=backend.hcl` en `envs/dev` antes del siguiente plan real (paso 4).
 
 ## 8. Vuelta atrás y avisos
 
 - **Lee siempre el plan.** Si aparece algún `destroy` o un reemplazo (`-/+`, `must be replaced`), **para** y consúltalo antes de aplicar. Así lo exigen los guardrails de [`AGENTS.md`](AGENTS.md).
-- **Retirar la página:** `firebase hosting:disable --site "$SITE_ID" --project "$PROJECT_ID"` deja de servir el contenido y mantiene el site.
+- **Retirar el front publicado:** `firebase hosting:disable --site "$SITE_ID" --project "$PROJECT_ID"` deja de servir el contenido y mantiene el site.
 - **Destruir `dev`** (solo con aprobación explícita): `terraform -chdir=envs/dev destroy`. El site tiene `deletion_policy = "DELETE"`: se **borra**, y su `site_id` puede no quedar libre para reutilizarlo enseguida.
 - **El bucket de estado no se destruye:** tiene `prevent_destroy = true`, y Terraform se niega a generar un plan que lo elimine. Es intencionado: perderlo supondría perder el estado de `dev`. Las APIs tampoco se deshabilitan al destruir (`disable_on_destroy = false`).
 
 ## 9. Más información
 
 - [`docs/guides/deploy-dev.md`](../docs/guides/deploy-dev.md): guía de referencia completa (permisos, recuperación del estado del bootstrap…).
-- [`bootstrap/README.md`](bootstrap/README.md), [`modules/hosting/README.md`](modules/hosting/README.md), [`envs/dev/README.md`](envs/dev/README.md) y [`smoke/README.md`](smoke/README.md): detalle de cada pieza.
+- [`bootstrap/README.md`](bootstrap/README.md), [`modules/hosting/README.md`](modules/hosting/README.md), [`envs/dev/README.md`](envs/dev/README.md): detalle de cada pieza de infraestructura.
+- [`front/README.md`](../front/README.md): cómo se compila, prueba y publica el front.
 - [`AGENTS.md`](AGENTS.md): reglas, convenciones y guardrails de `arch/`.

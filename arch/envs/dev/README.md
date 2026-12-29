@@ -36,7 +36,7 @@ Los valores reales van en `terraform.tfvars` (no versionado). Plantilla: `terraf
 
 | Nombre | Descripción |
 |---|---|
-| `site_id` | Identificador del site (segundo argumento de `arch/smoke/deploy.sh`). |
+| `site_id` | Identificador del site (segundo argumento de `front/scripts/deploy.sh`). |
 | `default_url` | URL por defecto del site. |
 
 ## Uso

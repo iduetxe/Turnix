@@ -11,11 +11,6 @@ crash.*.log
 terraform.tfvars
 backend.hcl
 
-# Firebase CLI: caché y configuración generada por smoke/deploy.sh
-.firebase/
-.firebaserc
-smoke/firebase.json
-
 # Los módulos no fijan versiones exactas: el lock se versiona solo en las raíces
 # (bootstrap/ y envs/<entorno>/).
 modules/**/.terraform.lock.hcl

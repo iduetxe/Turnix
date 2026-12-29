@@ -85,8 +85,8 @@ terraform -chdir=envs/dev test
 # directorio y, sin él, no carga el ruleset google en los subdirectorios.
 tflint --init && tflint --recursive --config "$(pwd)/.tflint.hcl"
 checkov -d .                  # o: trivy config .
-shellcheck smoke/*.sh smoke/tests/*.sh
-bash smoke/tests/deploy_test.sh
+shellcheck envs/dev/tests/*.sh
+bash envs/dev/tests/import_test.sh
 ```
 
 ## Definición de terminado

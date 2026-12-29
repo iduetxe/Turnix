@@ -2,7 +2,7 @@
 
 Activa Firebase sobre un proyecto GCP **ya existente** y crea un site de Firebase Hosting (spec `web-hosting`). No contiene valores de entorno: todo llega por variables desde `envs/<entorno>`.
 
-El contenido del site no se gestiona aquí: se publica con la Firebase CLI (`arch/smoke/deploy.sh` o el despliegue del `front`), fuera del estado de Terraform (design D3).
+El contenido del site no se gestiona aquí: se publica con la Firebase CLI (`front/scripts/deploy.sh`), fuera del estado de Terraform (design D3).
 
 ## Recursos
 
