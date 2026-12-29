@@ -210,7 +210,7 @@ Siempre se sigue **GitFlow**. **Prohibido hacer commit directamente en `main` o 
 | `main` | — | — | Producción. Solo recibe merges de `release/*` y `hotfix/*`, cada uno con tag `vX.Y.Z`. |
 | `develop` | `main` | — | Integración. Solo recibe merges de `feature/*`, `release/*` y `hotfix/*`. |
 | `feature/<nº-issue>-<slug>` | `develop` | `develop` | Una por tarea del GitHub Project (p. ej. `feature/12-solver-contracts`). |
-| `release/<X.Y.Z>` | `develop` | `main` y `develop` | Preparar una versión: solo correcciones, versionado y changelog. |
+| `release/<X.Y.Z>` | `develop` | `main` y `develop` | Preparar una versión: solo correcciones, versionado y changelog. Se crea **siempre** con la skill [`create-release`](.claude/skills/create-release/SKILL.md) (`arch/scripts/create-release.sh`), que abre las PRs contra `main` y `develop` y, tras el merge en `main`, crea el tag. |
 | `hotfix/<X.Y.Z>` | `main` | `main` y `develop` | Correcciones urgentes de producción. |
 
 - Antes de cualquier commit, el agente comprueba la rama actual (`git branch --show-current`). Si es `main` o `develop`, **se detiene** y crea o cambia a la rama de trabajo que corresponda.
