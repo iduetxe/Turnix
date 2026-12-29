@@ -1,0 +1,4 @@
+# Copia este fichero a terraform.tfvars (ignorado por git) y pon el ID real del proyecto.
+project_id = "turnix-dev-example"
+region     = "europe-southwest1"
+site_id    = "turnix-dev-web"

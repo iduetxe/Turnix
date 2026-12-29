@@ -57,14 +57,36 @@ arch/
 
 ## Comandos
 
+Todos se ejecutan desde `arch/`.
+
 ```bash
-cd envs/dev
-terraform init
-terraform fmt -check -recursive ../..
-terraform validate
-tflint --recursive
-checkov -d ../..            # o: trivy config ../..
-terraform plan -out=tfplan  # permitido; revisar el plan antes de pedir el apply
+# Bootstrap (estado local; el apply lo hace solo el humano, una vez)
+terraform -chdir=bootstrap init
+terraform -chdir=bootstrap plan -out=tfplan   # requiere credenciales y terraform.tfvars
+
+# envs/dev con backend remoto (requiere credenciales, backend.hcl y terraform.tfvars)
+terraform -chdir=envs/dev init -backend-config=backend.hcl
+terraform -chdir=envs/dev plan -out=tfplan    # permitido; revisar el plan antes de pedir el apply
+
+# Verificación sin credenciales, en cada raíz/módulo (bootstrap, modules/hosting, envs/dev)
+terraform fmt -check -recursive
+terraform -chdir=bootstrap init -backend=false
+terraform -chdir=bootstrap validate
+terraform -chdir=bootstrap test
+terraform -chdir=modules/hosting init -backend=false
+terraform -chdir=modules/hosting validate
+terraform -chdir=modules/hosting test
+terraform -chdir=envs/dev init -backend=false
+terraform -chdir=envs/dev validate
+terraform -chdir=envs/dev test
+
+# Lint y seguridad
+# --config con ruta absoluta: con --recursive, tflint busca .tflint.hcl en cada
+# directorio y, sin él, no carga el ruleset google en los subdirectorios.
+tflint --init && tflint --recursive --config "$(pwd)/.tflint.hcl"
+checkov -d .                  # o: trivy config .
+shellcheck smoke/*.sh smoke/tests/*.sh
+bash smoke/tests/deploy_test.sh
 ```
 
 ## Definición de terminado
