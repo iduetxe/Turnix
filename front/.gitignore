@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.firebase/
+.firebaserc
+test-results/
+playwright-report/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example

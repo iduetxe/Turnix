@@ -1,0 +1,52 @@
+# Comprobaciones del front: única definición, reutilizada por ci.yml (PRs) y
+# deploy-front.yml (puerta del despliegue desde main). Design D1.
+name: front-checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  front:
+    name: front
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: front
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: pnpm (versión de packageManager vía corepack)
+        run: corepack enable pnpm
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Tests unitarios
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      - name: Instalar Chromium para e2e
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Tests e2e (incluye accesibilidad)
+        run: pnpm test:e2e

@@ -1,0 +1,54 @@
+schema: spec-driven
+
+context: |
+  Language: es
+  All artifacts must be written in es.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  Proyecto: Turnix — aplicación web multi-tenant de generación y gestión de cuadrantes
+  de guardias y turnos ordinarios. Fuente de verdad del producto: docs/PRD.md.
+  Arquitectura: docs/architecture.md. Reglas globales y de orquestación: AGENTS.md (raíz).
+
+  Monorepo con cinco carpetas, cada una con su propio AGENTS.md:
+  - docs/   documentación, ADRs y contratos entre componentes (docs/contracts/).
+  - back/   API REST Python 3.12 + FastAPI + SQLAlchemy/Alembic + PostgreSQL (Cloud SQL), Cloud Run.
+  - solver/ microservicio Python + OR-Tools CP-SAT, sin estado, Cloud Run privado invocado por Cloud Tasks.
+  - front/  SPA React.js + TypeScript + Vite + Tailwind CSS + Radix UI, Firebase Hosting, Firebase Auth.
+  - arch/   Terraform para Google Cloud.
+
+  La implementación la hace siempre un agente independiente por carpeta, que solo modifica
+  su carpeta y sigue su AGENTS.md. Usar los nombres del glosario del AGENTS.md raíz.
+
+rules:
+  proposal:
+    - Enlazar la tarea del GitHub Project que origina el cambio (issue #<nº> de iduetxe/Turnix); sin issue no hay cambio.
+    - El id del cambio coincide con el slug de la rama feature/<nº-issue>-<slug>.
+    - Referenciar las secciones del PRD que cubre el cambio.
+    - Indicar qué carpetas afecta (docs, back, solver, front, arch) y qué queda fuera de alcance.
+    - Si modifica un contrato entre componentes (docs/contracts/), decirlo explícitamente.
+  specs:
+    - Cada requisito MUST tener escenarios verificables; en reglas del motor, con datos de ejemplo concretos.
+    - Las restricciones duras del PRD §4.1 nunca se especifican como blandas.
+  design:
+    - Justificar cualquier dependencia nueva.
+    - Documentar el impacto en el aislamiento multi-tenant cuando se toquen datos de un Servicio.
+  tasks:
+    - Agrupar las tareas por carpeta (docs, back, solver, front, arch); una tarea nunca toca dos carpetas.
+    - Las tareas de actualizar docs/contracts/ van primero; el resto declara su dependencia.
+    - Cada tarea de back y front indica qué debe comprobar su test unitario obligatorio.
+    - Cada tarea de back que toque endpoints, repositorios, modelos, migraciones o consultas indica además su test de integración contra PostgreSQL en Docker.
+    - Ninguna tarea de arch incluye terraform apply/destroy; como máximo validate y plan.
+
+operations:
+  apply:
+    guidance:
+      - Trabajar siempre en la rama feature/<nº-issue>-<slug> creada desde develop; nunca commit directo en main ni develop (GitFlow).
+      - Lanzar un agente independiente por grupo de tareas de carpeta; el orquestador no escribe código en back, solver, front ni arch.
+      - Cada agente lee AGENTS.md raíz y el AGENTS.md de su carpeta antes de empezar.
+      - El orquestador (no el agente de carpeta) marca cada tarea en tasks.md tras verificarla, anotando la ruta del test que la verifica.
+      - Hacer commits y PRs con la skill commit-pr (formato "#<nº-issue> :: <explicación>").
+      - Al terminar la implementación, abrir la PR contra develop con Closes #<nº> y mover la tarea del GitHub Project a Review; nunca a Done.
+      - Si una tarea requiere cambiar algo fuera de su carpeta o contradice el PRD, detenerse y reportarlo.
+  archive:
+    guidance:
+      - Archivar solo tras aprobación explícita del humano, con todos los tests de las carpetas afectadas en verde y con la PR contra develop mergeada por el humano.

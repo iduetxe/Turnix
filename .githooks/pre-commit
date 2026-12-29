@@ -1,0 +1,9 @@
+#!/bin/sh
+# GitFlow: prohibido hacer commit directamente en main o develop
+branch=$(git symbolic-ref --short HEAD 2>/dev/null)
+case "$branch" in
+  main|develop)
+    echo "✖ No se puede hacer commit directamente en '$branch' (GitFlow)."
+    echo "  Crea una rama: git switch -c feature/<nº-issue>-<slug> develop"
+    exit 1 ;;
+esac
