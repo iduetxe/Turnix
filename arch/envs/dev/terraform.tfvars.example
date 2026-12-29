@@ -1,4 +1,8 @@
-# Copia este fichero a terraform.tfvars (ignorado por git) y pon el ID real del proyecto.
+# Copia este fichero a terraform.tfvars (ignorado por git) y pon los valores reales.
 project_id = "turnix-dev-example"
 region     = "europe-southwest1"
 site_id    = "turnix-dev-web"
+
+# Id numérico del repositorio de GitHub autorizado a desplegar (valor ficticio).
+# Se obtiene con: gh api repos/<owner>/<repo> --jq .id
+github_repository_id = "123456789"

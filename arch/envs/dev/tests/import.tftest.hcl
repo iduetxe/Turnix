@@ -19,7 +19,8 @@ run "existing_firebase_project_is_imported" {
   command = plan
 
   variables {
-    project_id = "turnix-dev-example"
+    project_id           = "turnix-dev-example"
+    github_repository_id = "123456789"
   }
 
   assert {

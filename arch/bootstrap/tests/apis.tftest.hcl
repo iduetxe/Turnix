@@ -1,4 +1,6 @@
 # Spec infrastructure-bootstrap: APIs base habilitadas y nunca deshabilitadas al destruir.
+# Spec continuous-delivery (identidad sin claves): iam, iamcredentials y sts para
+# Workload Identity Federation.
 mock_provider "google" {}
 
 variables {
@@ -18,9 +20,12 @@ run "base_apis_are_enabled" {
         "cloudresourcemanager.googleapis.com",
         "firebase.googleapis.com",
         "firebasehosting.googleapis.com",
+        "iam.googleapis.com",
+        "iamcredentials.googleapis.com",
+        "sts.googleapis.com",
       ] : contains(keys(google_project_service.base), api)
     ])
-    error_message = "Deben habilitarse storage, serviceusage, cloudresourcemanager, firebase y firebasehosting."
+    error_message = "Deben habilitarse storage, serviceusage, cloudresourcemanager, firebase, firebasehosting, iam, iamcredentials y sts."
   }
 
   assert {

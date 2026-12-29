@@ -30,3 +30,13 @@ variable "site_id" {
   type        = string
   default     = "turnix-dev-web"
 }
+
+variable "github_repository_id" {
+  description = "Id numérico del repositorio de GitHub autorizado a desplegar (gh api repos/<owner>/<repo> --jq .id). Obligatoria: se define en terraform.tfvars (no versionado)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]+$", var.github_repository_id))
+    error_message = "github_repository_id debe ser el id numérico del repositorio (p. ej. \"123456789\"), no owner/repo."
+  }
+}

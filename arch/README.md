@@ -13,19 +13,21 @@ PROJECT_ID=turnix-dev-example
 
 ## 0. Qué se despliega
 
-El despliegue tiene tres piezas, que se ejecutan en este orden:
+El despliegue tiene tres piezas, que se ejecutan en este orden. La publicación del front puede hacerse a mano (paso 5) o la hace el pipeline de GitHub Actions en cada push a `main` (paso 6):
 
 ```mermaid
 flowchart LR
-  B["bootstrap/<br/>APIs + bucket de estado<br/>(estado local)"] --> D["envs/dev/<br/>Firebase + site de Hosting<br/>(estado en el bucket)"]
+  B["bootstrap/<br/>APIs + bucket de estado<br/>(estado local)"] --> D["envs/dev/<br/>Firebase + site de Hosting<br/>+ identidad de despliegue (WIF)<br/>(estado en el bucket)"]
   D --> F["../front/<br/>build de la app React<br/>(scripts/deploy.sh → firebase deploy)"]
+  D -. "salidas → variables del entorno dev de GitHub" .-> G["../.github/<br/>deploy-front.yml<br/>(push a main)"]
+  G --> F
 ```
 
 | Paso | Carpeta | Qué crea | Con qué |
 |---|---|---|---|
-| 1 | [`bootstrap/`](bootstrap/) | Habilita las APIs base y crea el bucket `turnix-dev-tfstate`, donde se guarda el estado de Terraform de `dev`. | Terraform, estado local |
-| 2 | [`envs/dev/`](envs/dev/) | Activa Firebase en el proyecto (o lo importa si ya estaba activo) y crea el site de Hosting `turnix-dev-web`. Usa el módulo [`modules/hosting/`](modules/hosting/). | Terraform, estado remoto en el bucket |
-| 3 | [`../front/`](../front/) | Compila la aplicación web (React) y publica el resultado en ese site con [`front/scripts/deploy.sh`](../front/scripts/deploy.sh). | Node + pnpm + Firebase CLI |
+| 1 | [`bootstrap/`](bootstrap/) | Habilita las APIs base (incluidas `iam`, `iamcredentials` y `sts` para la federación de identidad) y crea el bucket `turnix-dev-tfstate`, donde se guarda el estado de Terraform de `dev`. | Terraform, estado local |
+| 2 | [`envs/dev/`](envs/dev/) | Activa Firebase en el proyecto (o lo importa si ya estaba activo) y crea el site de Hosting `turnix-dev-web` (módulo [`modules/hosting/`](modules/hosting/)), y la identidad de despliegue sin claves para GitHub Actions: pool `turnix-dev-github`, proveedor `github` restringido a este repositorio y a `main`, y service account `turnix-dev-front-deploy` (módulo [`modules/ci-identity/`](modules/ci-identity/)). | Terraform, estado remoto en el bucket |
+| 3 | [`../front/`](../front/) | Compila la aplicación web (React) y publica el resultado en ese site con [`front/scripts/deploy.sh`](../front/scripts/deploy.sh): a mano o desde el pipeline ([`../.github/workflows/deploy-front.yml`](../.github/workflows/deploy-front.yml)). | Node + pnpm + Firebase CLI |
 
 **Qué NO hace:** no crea el proyecto GCP, ni la organización, ni la cuenta de facturación. El proyecto ya debe existir y tú aportas su ID. Tampoco despliega `back` ni `solver`. El `front` no lo publica Terraform: lo publica su propio script, fuera del estado (paso 5).
 
@@ -40,7 +42,9 @@ flowchart LR
 | Firebase CLI (`firebase-tools`) | Publicar el front | `firebase --version` |
 | Node 22 | Compilar el front | `node --version` |
 | pnpm (vía Corepack) | Instalar dependencias y compilar el front | `corepack enable pnpm && pnpm --version` |
-| tflint, checkov, shellcheck | Verificación local de calidad (paso 7) | `tflint --version`, `checkov --version`, `shellcheck --version` |
+| tflint, checkov, shellcheck | Verificación local de calidad (paso 8) | `tflint --version`, `checkov --version`, `shellcheck --version` |
+| actionlint, Python 3 + PyYAML | Verificación local de los workflows de CI/CD (paso 8) | `actionlint -version`, `python3 -c 'import yaml'` |
+| GitHub CLI (`gh`) | Variables del entorno `dev` de GitHub (paso 6) | `gh --version` |
 
 ### 1.2. Permisos
 
@@ -90,7 +94,7 @@ En el resto de la guía el proyecto se pasa siempre de forma explícita: `projec
 
 ## 3. Bootstrap (una sola vez por proyecto)
 
-**Qué hace:** habilita las APIs `serviceusage`, `cloudresourcemanager`, `storage`, `firebase` y `firebasehosting`, y crea el bucket `turnix-dev-tfstate` con versionado, acceso uniforme, acceso público bloqueado y protección contra borrado. Detalle en [`bootstrap/README.md`](bootstrap/README.md).
+**Qué hace:** habilita las APIs `serviceusage`, `cloudresourcemanager`, `storage`, `firebase`, `firebasehosting`, `iam`, `iamcredentials` y `sts` (las tres últimas, para la federación de identidad del pipeline), y crea el bucket `turnix-dev-tfstate` con versionado, acceso uniforme, acceso público bloqueado y protección contra borrado. Detalle en [`bootstrap/README.md`](bootstrap/README.md).
 
 **Por qué va aparte:** este paso crea el bucket donde se guardará el estado de `dev`, así que no puede guardar su propio estado en él. Por eso usa **estado local**.
 
@@ -99,12 +103,14 @@ cp bootstrap/terraform.tfvars.example bootstrap/terraform.tfvars
 # Edita bootstrap/terraform.tfvars y pon tu project_id real (este fichero no se versiona).
 
 terraform -chdir=bootstrap init
-terraform -chdir=bootstrap plan -out=tfplan      # esperado: Plan: 6 to add, 0 to change, 0 to destroy
+terraform -chdir=bootstrap plan -out=tfplan      # esperado: Plan: 9 to add, 0 to change, 0 to destroy
 terraform -chdir=bootstrap apply tfplan          # solo con aprobación explícita
 terraform -chdir=bootstrap output state_bucket_name   # turnix-dev-tfstate
 ```
 
-Las 6 altas son las 5 APIs y el bucket.
+Las 9 altas son las 8 APIs y el bucket.
+
+**Re-aplicar el bootstrap por las nuevas APIs.** Si el bootstrap ya se aplicó antes de añadir `iam`, `iamcredentials` y `sts` (despliegue continuo), hay que repetir `plan` y `apply` con el mismo estado local. Es idempotente: el plan esperado es `Plan: 3 to add, 0 to change, 0 to destroy` (solo las tres APIs, sin tocar el bucket). Debe hacerse **antes** de aplicar `envs/dev`, porque el módulo `ci-identity` las necesita.
 
 **Estado local:** queda en `bootstrap/terraform.tfstate`. **No lo borres** y **no lo versiones**: ya está ignorado por git en [`.gitignore`](.gitignore). Si se pierde, consulta [`docs/guides/deploy-dev.md` §9](../docs/guides/deploy-dev.md#9-si-se-pierde-el-estado-local-del-bootstrap).
 
@@ -127,28 +133,33 @@ terraform -chdir=bootstrap apply tfplan          # solo con aprobación explíci
 ```bash
 cp envs/dev/terraform.tfvars.example envs/dev/terraform.tfvars
 cp envs/dev/backend.hcl.example envs/dev/backend.hcl
-# Edita envs/dev/terraform.tfvars y pon tu project_id real.
+# Edita envs/dev/terraform.tfvars y pon tu project_id real y el github_repository_id
+# (id numérico del repositorio: gh api repos/<owner>/<repo> --jq .id).
 # backend.hcl ya apunta a bucket = "turnix-dev-tfstate". Ninguno de los dos se versiona.
 
 terraform -chdir=envs/dev init -reconfigure -backend-config=backend.hcl
 terraform -chdir=envs/dev plan -out=tfplan
 terraform -chdir=envs/dev apply tfplan           # solo con aprobación explícita
-terraform -chdir=envs/dev output                 # site_id y default_url
+terraform -chdir=envs/dev output                 # site_id, default_url, workload_identity_provider y deploy_service_account_email
 ```
 
-**Por qué `-reconfigure`:** si antes hiciste `init -backend=false` (paso 7) u otro `init` con otra configuración de backend, Terraform recordaría la anterior y pediría migrar el estado. `-reconfigure` usa la configuración de `backend.hcl` sin intentar migrar nada.
+**Por qué `-reconfigure`:** si antes hiciste `init -backend=false` (paso 8) u otro `init` con otra configuración de backend, Terraform recordaría la anterior y pediría migrar el estado. `-reconfigure` usa la configuración de `backend.hcl` sin intentar migrar nada.
 
 **Plan esperado si Firebase ya estaba activo** (lo habitual si el proyecto se creó desde la consola de Firebase):
 
 ```
 module.hosting.google_firebase_project.this will be imported
 module.hosting.google_firebase_hosting_site.this will be created
-Plan: 1 to import, 1 to add, 0 to change, 0 to destroy.
+module.ci_identity.google_iam_workload_identity_pool.github will be created
+...
+Plan: 1 to import, 7 to add, 0 to change, 0 to destroy.
 ```
 
-**El import:** [`envs/dev/imports.tf`](envs/dev/imports.tf) declara un bloque `import`. Su efecto es que, si Firebase ya existe, Terraform lo **adopta** en el estado en lugar de intentar crearlo. Sin el bloque, el apply fallaría con "already exists". Tras el primer apply el bloque ya no hace nada, así que es seguro dejarlo. Si Firebase no estaba activo, verás `2 to add`, y también es correcto.
+Las 7 altas son el site y las 6 piezas de la identidad de despliegue: pool, proveedor, service account, binding `workloadIdentityUser` y los dos roles de proyecto (`firebasehosting.admin` y `serviceusage.serviceUsageConsumer`). Si el site ya estaba aplicado (despliegue anterior a este cambio), el plan muestra solo las **6 altas** de `module.ci_identity`, sin cambios ni destrucciones en el hosting.
 
-**El `site_id` es global** en todo Firebase. Si `turnix-dev-web` ya lo usa otro proyecto, el apply falla. En ese caso pon otro valor en `envs/dev/terraform.tfvars` (por ejemplo, `site_id = "turnix-dev-web-2"`), repite el `plan` y usa ese mismo valor en los pasos 5 y 6. Solo se admiten minúsculas, dígitos y guiones.
+**El import:** [`envs/dev/imports.tf`](envs/dev/imports.tf) declara un bloque `import`. Su efecto es que, si Firebase ya existe, Terraform lo **adopta** en el estado en lugar de intentar crearlo. Sin el bloque, el apply fallaría con "already exists". Tras el primer apply el bloque ya no hace nada, así que es seguro dejarlo. Si Firebase no estaba activo, verás `8 to add`, y también es correcto.
+
+**El `site_id` es global** en todo Firebase. Si `turnix-dev-web` ya lo usa otro proyecto, el apply falla. En ese caso pon otro valor en `envs/dev/terraform.tfvars` (por ejemplo, `site_id = "turnix-dev-web-2"`), repite el `plan` y usa ese mismo valor en los pasos 5, 6 y 7. Solo se admiten minúsculas, dígitos y guiones.
 
 ## 5. Publicar el front
 
@@ -172,7 +183,30 @@ SITE_ID="$(terraform -chdir=envs/dev output -raw site_id)"   # normalmente turni
 
 Si faltan argumentos o la Firebase CLI, el script termina con error sin publicar nada. Los mensajes concretos están en [`front/README.md`](../front/README.md).
 
-## 6. Comprobar
+## 6. Despliegue continuo desde `main`
+
+**Qué hace:** en cada push a `main` (merge de `release/*` o `hotfix/*`), [`deploy-front.yml`](../.github/workflows/deploy-front.yml) repite las comprobaciones del front y, solo si pasan, publica en el site de `dev` con el mismo `front/scripts/deploy.sh` y verifica la URL. En cada PR contra `develop` o `main`, [`ci.yml`](../.github/workflows/ci.yml) ejecuta las comprobaciones sin desplegar.
+
+**Por qué sin claves:** el pipeline se autentica con Workload Identity Federation. GitHub emite un token OIDC de corta duración, el proveedor `github` solo lo acepta si viene de este repositorio (por id numérico) y de `refs/heads/main`, y el job suplanta la SA `turnix-dev-front-deploy`. No hay ninguna clave en GitHub ni en el repositorio.
+
+**Qué hay que hacer una vez** (lo hace el humano, con aprobación):
+
+1. Re-aplicar el bootstrap por las nuevas APIs (paso 3).
+2. Aplicar `envs/dev` (paso 4).
+3. Crear el entorno `dev` en GitHub y copiar las salidas de Terraform a sus variables (identificadores, no secretos):
+
+```bash
+gh variable set GCP_PROJECT_ID --env dev --body "$PROJECT_ID"
+gh variable set FIREBASE_SITE_ID --env dev --body "$(terraform -chdir=envs/dev output -raw site_id)"
+gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --env dev --body "$(terraform -chdir=envs/dev output -raw workload_identity_provider)"
+gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --env dev --body "$(terraform -chdir=envs/dev output -raw deploy_service_account_email)"
+```
+
+El primer despliegue, la protección recomendada de ramas, el diagnóstico y la vuelta atrás del pipeline se explican en la sección de despliegue continuo de [`docs/guides/deploy-dev.md`](../docs/guides/deploy-dev.md).
+
+> El pool de Workload Identity queda 30 días en *soft delete* si se destruye y su id no se puede reutilizar mientras tanto: no destruyas `module.ci_identity` salvo necesidad ([`modules/ci-identity/README.md`](modules/ci-identity/README.md)).
+
+## 7. Comprobar
 
 ```bash
 # 1) La página principal responde y su <title> contiene "Turnix"
@@ -188,7 +222,7 @@ También puedes abrir `https://turnix-dev-web.web.app` en el navegador.
 
 **No lo confundas con el site por defecto.** Al activar Firebase desde la consola se crea un site con el nombre del proyecto (`https://<project_id>.web.app`). Terraform no lo gestiona y el front no se publica en él. Turnix usa su propio site, `turnix-dev-web`.
 
-## 7. Verificación local sin credenciales
+## 8. Verificación local sin credenciales
 
 Antes de pedir un apply, o tras cambiar algo en `arch/`, comprueba la calidad sin tocar Google Cloud. Son los comandos de la sección *Comandos* de [`AGENTS.md`](AGENTS.md):
 
@@ -200,10 +234,13 @@ terraform -chdir=bootstrap test
 terraform -chdir=modules/hosting init -backend=false
 terraform -chdir=modules/hosting validate
 terraform -chdir=modules/hosting test
+terraform -chdir=modules/ci-identity init -backend=false
+terraform -chdir=modules/ci-identity validate
+terraform -chdir=modules/ci-identity test
 terraform -chdir=envs/dev init -backend=false
 terraform -chdir=envs/dev validate
 terraform -chdir=envs/dev test
-bash envs/dev/tests/import_test.sh               # el plan importa Firebase en lugar de crearlo
+bash envs/dev/tests/import_test.sh               # el plan importa Firebase en lugar de crearlo y configura ci_identity
 
 # --config con ruta absoluta: sin él, tflint --recursive no carga el ruleset google en los subdirectorios
 tflint --init && tflint --recursive --config "$(pwd)/.tflint.hcl"
@@ -211,18 +248,29 @@ checkov -d .
 shellcheck envs/dev/tests/*.sh
 ```
 
+Los workflows de CI/CD se comprueban desde la raíz del repositorio (`cd ..`), con `actionlint` instalado de una release fijada:
+
+```bash
+actionlint
+python3 -m unittest discover -s .github/tests -p 'test_*.py'
+bash .github/tests/verify_site_test.sh
+shellcheck .github/scripts/*.sh .github/tests/*.sh
+```
+
 Los tests usan proveedores simulados (`mock_provider`) y `command = plan`, así que no necesitan credenciales. Las pruebas del script de publicación viven en `front/` (ver [`front/README.md`](../front/README.md)). Después de esto, vuelve a hacer `init -reconfigure -backend-config=backend.hcl` en `envs/dev` antes del siguiente plan real (paso 4).
 
-## 8. Vuelta atrás y avisos
+## 9. Vuelta atrás y avisos
 
 - **Lee siempre el plan.** Si aparece algún `destroy` o un reemplazo (`-/+`, `must be replaced`), **para** y consúltalo antes de aplicar. Así lo exigen los guardrails de [`AGENTS.md`](AGENTS.md).
+- **Parar el despliegue continuo:** `gh workflow disable deploy-front.yml`. Para revocar el acceso del pipeline a Google Cloud, se quita el binding `workloadIdentityUser` (con aprobación).
 - **Retirar el front publicado:** `firebase hosting:disable --site "$SITE_ID" --project "$PROJECT_ID"` deja de servir el contenido y mantiene el site.
 - **Destruir `dev`** (solo con aprobación explícita): `terraform -chdir=envs/dev destroy`. El site tiene `deletion_policy = "DELETE"`: se **borra**, y su `site_id` puede no quedar libre para reutilizarlo enseguida.
 - **El bucket de estado no se destruye:** tiene `prevent_destroy = true`, y Terraform se niega a generar un plan que lo elimine. Es intencionado: perderlo supondría perder el estado de `dev`. Las APIs tampoco se deshabilitan al destruir (`disable_on_destroy = false`).
 
-## 9. Más información
+## 10. Más información
 
-- [`docs/guides/deploy-dev.md`](../docs/guides/deploy-dev.md): guía de referencia completa (permisos, recuperación del estado del bootstrap…).
-- [`bootstrap/README.md`](bootstrap/README.md), [`modules/hosting/README.md`](modules/hosting/README.md), [`envs/dev/README.md`](envs/dev/README.md): detalle de cada pieza de infraestructura.
+- [`docs/guides/deploy-dev.md`](../docs/guides/deploy-dev.md): guía de referencia completa (permisos, recuperación del estado del bootstrap, despliegue continuo…).
+- [`bootstrap/README.md`](bootstrap/README.md), [`modules/hosting/README.md`](modules/hosting/README.md), [`modules/ci-identity/README.md`](modules/ci-identity/README.md), [`envs/dev/README.md`](envs/dev/README.md): detalle de cada pieza de infraestructura.
+- [`../docs/adr/0001-ci-cd-github-actions-wif.md`](../docs/adr/0001-ci-cd-github-actions-wif.md): decisión de CI/CD con GitHub Actions y Workload Identity Federation.
 - [`front/README.md`](../front/README.md): cómo se compila, prueba y publica el front.
 - [`AGENTS.md`](AGENTS.md): reglas, convenciones y guardrails de `arch/`.

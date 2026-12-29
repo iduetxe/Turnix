@@ -7,7 +7,7 @@ Raíz de Terraform que prepara **una sola vez** un proyecto GCP de Turnix para g
 | Recurso | Detalle |
 |---|---|
 | `google_storage_bucket.tfstate` | Bucket `turnix-<entorno>-tfstate` del estado remoto: ubicación UE, versionado, acceso uniforme, `public_access_prevention = "enforced"`, `force_destroy = false`, `prevent_destroy = true` y etiquetas `app/env/component=tfstate/managed-by`. |
-| `google_project_service.base` | APIs `serviceusage`, `cloudresourcemanager`, `storage`, `firebase` y `firebasehosting`, con `disable_on_destroy = false`. |
+| `google_project_service.base` | APIs `serviceusage`, `cloudresourcemanager`, `storage`, `firebase` y `firebasehosting` (estado y Hosting), e `iam`, `iamcredentials` y `sts` (Workload Identity Federation del despliegue continuo, módulo [`ci-identity`](../modules/ci-identity/)), con `disable_on_destroy = false`. |
 
 No crea el proyecto, la organización ni la facturación: el proyecto ya existe y se recibe su ID.
 
@@ -38,6 +38,10 @@ terraform init
 terraform plan -out=tfplan
 terraform apply tfplan                         # solo con aprobación explícita
 ```
+
+### Re-aplicar al añadir APIs
+
+Si se amplía la lista de APIs (p. ej. `iam`, `iamcredentials` y `sts` para el despliegue continuo), basta con repetir `terraform plan` y `terraform apply` con el mismo estado local: es idempotente y el plan solo debe mostrar altas de `google_project_service.base[...]`, sin cambios en el bucket de estado.
 
 ## Tests
 
