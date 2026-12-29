@@ -1,0 +1,60 @@
+# Design
+
+## Context
+
+`arch/` solo contiene su `AGENTS.md`: no hay Terraform, estado ni módulos. El proyecto GCP de `dev` ya existe (lo crea el humano con su facturación). En la máquina de trabajo hay `checkov`, pero **no** `terraform`, `tflint` ni la CLI de Firebase: son requisitos previos de la implementación. Motivación en `proposal.md`; requisitos en `specs/`.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Fijar la estructura de `arch/` (`bootstrap/`, `modules/`, `envs/`) que reutilizarán los siguientes cambios.
+- Validar el flujo completo de despliegue en `dev` con el mínimo de recursos.
+- Tener tests automáticos de Terraform que no necesiten credenciales ni tocar GCP.
+
+**Non-Goals:**
+- Gestionar el contenido del `front` real o un pipeline CI/CD.
+- Cuentas de servicio de despliegue o Workload Identity Federation (llegarán con CI/CD).
+- `prod`.
+
+## Decisions
+
+### D1. Bootstrap con estado local, entornos con backend GCS
+`bootstrap/` crea el bucket del estado, así que no puede guardar su estado en él: usa estado local que **no** se versiona (`.gitignore`), y se re-aplica de forma idempotente si se pierde (o se importa, con aprobación). `envs/dev` usa `backend "gcs"` con configuración parcial: el `bucket` llega por `-backend-config=backend.hcl` y el prefijo `envs/dev` va en el código. GCS ofrece bloqueo de estado nativo.
+*Alternativa:* migrar el estado del bootstrap al propio bucket tras crearlo. Se descarta por ahora: añade un paso manual frágil para un único recurso.
+
+### D2. Firebase Hosting mediante `google-beta`
+`google_firebase_project` y `google_firebase_hosting_site` solo existen en `google-beta`. Providers `hashicorp/google` y `hashicorp/google-beta` fijados con `~>` a la misma versión mayor en `versions.tf`, más `.terraform.lock.hcl` versionado. Las APIs se habilitan en el bootstrap (`google_project_service`, `disable_on_destroy = false`), no en el módulo, para que destruir `dev` nunca deshabilite APIs.
+
+### D3. Contenido con Firebase CLI, fuera del estado de Terraform
+Terraform crea el site; `arch/smoke/deploy.sh <project_id> <site_id>` publica `arch/smoke/public/` con `firebase deploy --only hosting --project <id>`, generando la configuración con el `site` indicado (sin `.firebaserc` versionado). Así el contenido no queda acoplado al estado y el flujo es el mismo que usará el `front`.
+*Alternativa:* `google_firebase_hosting_version`/`release` desde Terraform; descartada por acoplar contenido e infraestructura.
+
+### D4. Tests con `terraform test` y proveedores simulados
+Cada raíz/módulo (`bootstrap`, `modules/hosting`) tiene `tests/*.tftest.hcl` con `mock_provider` y `command = plan`, que comprueban nombres, etiquetas, versionado, acceso público, validaciones de variables (`expect_failures`) y salidas. No requieren credenciales. `envs/dev` se valida con `terraform init -backend=false && terraform validate`. El script se comprueba con `shellcheck` y una prueba de sus caminos de error (sin argumentos, sin CLI) que no despliega nada.
+*Alternativa:* Terratest (Go); descartada por añadir un lenguaje nuevo.
+
+### D5. Valores reales fuera del repositorio
+`arch/.gitignore` ignora `terraform.tfvars`, `backend.hcl`, `.terraform/`, estado y planes dentro de `arch/`. Se versionan `terraform.tfvars.example` y `backend.hcl.example` con `turnix-dev-example`. El `site_id` es global en Firebase: por defecto `turnix-dev-web`, sobrescribible en `tfvars` si está ocupado.
+
+### D6. Región y ubicación
+Variable `region` (por defecto `europe-southwest1`) con `validation` que exige prefijo `europe-`. Firebase Hosting es una CDN global; sirve solo contenido estático público sin datos de Servicios, compatible con la regla de datos en la UE.
+
+### Dependencias nuevas (herramientas, no de aplicación)
+- **Terraform ≥ 1.9**, **tflint** + ruleset `google`, **checkov**: ya previstos en `arch/AGENTS.md`.
+- **Firebase CLI** (`firebase-tools`): necesaria para publicar contenido en Hosting (D3).
+- **shellcheck**: lint del script de publicación.
+
+## Risks / Trade-offs
+
+- [`site_id` ya ocupado globalmente] → variable sobrescribible; el apply falla de forma explícita y se cambia el valor.
+- [Pérdida del estado local del bootstrap] → recursos idempotentes; se puede re-importar con aprobación del humano. Documentado en la guía.
+- [`google_firebase_project` requiere ADC con *quota project*] → la guía indica `gcloud auth application-default login` y `set-quota-project`; el provider usa `user_project_override = true`.
+- [Herramientas no instaladas en local] → la tarea 1.1 las comprueba antes de empezar; si faltan, el agente se detiene y lo reporta.
+- [Proveedores simulados no detectan errores de API reales] → el `plan` real de `dev` (permitido) antes del apply cubre ese hueco.
+
+## Migration Plan
+
+1. Humano: `terraform apply` del bootstrap (estado local).
+2. `envs/dev`: `init -backend-config=backend.hcl`, `plan` revisado, `apply` con aprobación explícita.
+3. `arch/smoke/deploy.sh` y comprobación de la URL.
+4. Vuelta atrás: `firebase hosting:disable` o `terraform destroy` de `envs/dev` (con aprobación). El bucket de estado no se destruye.
