@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { getAppEnv } from '../lib/config';
+import { ApiStatus } from './ApiStatus';
 
 export function HomePage() {
   const { t } = useTranslation();
@@ -11,6 +12,7 @@ export function HomePage() {
       <p className="rounded-md border border-slate-300 px-3 py-1 text-sm text-slate-800">
         {t('app.environment', { env: getAppEnv() })}
       </p>
+      <ApiStatus />
     </main>
   );
 }
