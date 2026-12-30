@@ -4,6 +4,25 @@ Todos los cambios relevantes de Turnix se documentan en este fichero.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [versionado semántico](https://semver.org/lang/es/). Cada versión se publica en `main` con el tag `vX.Y.Z` (GitFlow, ver [`AGENTS.md`](AGENTS.md)).
 
+## [0.3.0] - 2026-12-30
+
+Tercera versión: el back se despliega automáticamente con cada release, igual que el front, y el PRD incorpora el rol de superadministrador de plataforma.
+
+### Añadido
+
+- **Despliegue continuo del back** (#16, cambio `back-deploy-pipeline`): workflow `deploy-back.yml` en cada push a `main`.
+  - Repite las comprobaciones del back y, solo si pasan, construye la imagen, la sube a Artifact Registry y la despliega en `turnix-dev-back`.
+  - Verifica tras publicar que `/health` responde y que `/api/v1/ping` devuelve la versión publicada.
+  - Se ejecuta en paralelo al del front, con su propio grupo de concurrencia.
+- **Identidad de despliegue del back sin claves** (#16): service account `turnix-dev-back-deploy` (Workload Identity Federation, solo desde `main`) con roles únicamente a nivel de recurso sobre el repositorio de imágenes, el servicio y su cuenta de ejecución.
+- **Rol de superadministrador de plataforma** (#17): PRD 1.6 con los roles `SuperAdmin`, Administrador y Trabajador, y glosario único en `docs/glossary.md`.
+
+### Cambiado
+
+- **Versión publicada del back** (#16): `X.Y.Z-<sha7>` (versión de `back/pyproject.toml` y commit), tanto en la publicación automática como en la manual.
+- **Scripts de publicación del back** (#16): `deploy-back.sh` y el nuevo `back-version.sh` pasan de `arch/scripts/` a `back/scripts/`, con tests pytest dentro de las comprobaciones del back.
+- **Skill `create-release`** (#16): tras el tag comprueba también el despliegue del back.
+
 ## [0.2.0] - 2026-12-29
 
 Segunda versión: API del back desplegada en Cloud Run con su contrato OpenAPI, el front mostrando el estado del API y un proceso de releases automatizado.
@@ -50,5 +69,6 @@ Primera versión: base de despliegue en Google Cloud y esqueleto publicable del 
 - **Documentación**: arquitectura, [ADR 0001](docs/adr/0001-ci-cd-github-actions-wif.md) (CI/CD con GitHub Actions y WIF) y guía de despliegue de `dev` ([`docs/guides/deploy-dev.md`](docs/guides/deploy-dev.md)).
 - **Especificaciones consolidadas** en `openspec/specs/`: `infrastructure-bootstrap`, `web-hosting`, `web-app-shell` y `continuous-delivery`.
 
+[0.3.0]: https://github.com/iduetxe/Turnix/releases/tag/v0.3.0
 [0.2.0]: https://github.com/iduetxe/Turnix/releases/tag/v0.2.0
 [0.1.0]: https://github.com/iduetxe/Turnix/releases/tag/v0.1.0
