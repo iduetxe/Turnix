@@ -23,6 +23,7 @@ resource "google_iam_workload_identity_pool" "github" {
 # numérico, para evitar suplantación si el nombre se libera) y de la ref permitida.
 resource "google_iam_workload_identity_pool_provider" "github" {
   #checkov:skip=CKV_GCP_125:La condición restringe por id numérico del repositorio (assertion.repository_id) y por ref exacta (assertion.ref), más estricto que un patrón de assertion.sub con owner/repo, que es suplantable si el nombre se libera; además, con environment en el job, sub pasa a ser repo:<owner>/<repo>:environment:<env> y no contiene la ref (design D4).
+  #checkov:skip=CKV_GCP_118:El proveedor sí define attribute_condition (assertion.repository_id numérico y assertion.ref exacta). Checkov no resuelve la interpolación de variables del módulo al analizarlo desde envs/dev y la trata como ausente; analizado solo el módulo, la comprobación pasa.
   project                            = var.project_id
   workload_identity_pool_id          = google_iam_workload_identity_pool.github.workload_identity_pool_id
   workload_identity_pool_provider_id = "github"
