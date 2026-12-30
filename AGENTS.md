@@ -263,7 +263,10 @@ Glosario de dominio (usar estos nombres en código para que los cinco componente
 | Cuadrante | `Roster` |
 | Saldo / contador anual | `AnnualBalance` |
 
-Si aparece un concepto nuevo, se añade aquí y en `docs/` dentro del mismo cambio de OpenSpec.
+**Mantenimiento del glosario** (esta tabla y [`docs/glossary.md`](docs/glossary.md), que añade una breve descripción de cada término):
+
+- Ambos deben estar siempre sincronizados y reflejar los términos que realmente se usan en el código y la documentación. Si un cambio renombra, añade o retira un concepto de dominio, actualiza los dos en el mismo cambio de OpenSpec.
+- **Si aparece un término nuevo, el agente se detiene y pregunta al humano por su definición** (y, si no está claro, por su nombre en código) antes de añadirlo al glosario o usarlo en código. Nunca se inventa ni se deduce una definición.
 
 ## 7. Definición de terminado (global)
 
