@@ -50,7 +50,7 @@ Dependencias permitidas entre capas: `api → services → (domain, repositories
 ## Convenciones
 
 - Código, nombres y mensajes de log en inglés; mensajes de error para el usuario en español (vía claves i18n o textos centralizados).
-- Usa los nombres del glosario del `AGENTS.md` raíz (`Worker`, `Profile`, `Roster`, `PostShiftRest`...).
+- Usa los nombres del glosario ([`docs/glossary.md`](../docs/glossary.md)) (`Worker`, `Profile`, `Roster`, `PostShiftRest`...).
 - Tipado completo; nada de `Any` salvo frontera justificada.
 - Fechas: `date` para días de cuadrante; `datetime` siempre con zona horaria (UTC en BD, `Europe/Madrid` para presentación y cálculo de días).
 - Endpoints en plural y kebab-case (`/planning-periods/{id}/solver-runs`); errores con formato `application/problem+json`.

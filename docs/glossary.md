@@ -2,7 +2,7 @@
 
 Nombres de dominio en español, su equivalente en código (inglés) y una breve descripción. Los cinco componentes (`docs`, `back`, `solver`, `front`, `arch`) usan estos nombres para hablar igual.
 
-Este glosario refleja la tabla del [`AGENTS.md` raíz](../AGENTS.md#6-idioma-y-nomenclatura); si aparece un concepto nuevo, se añade en ambos sitios dentro del mismo cambio, con la definición confirmada por el humano. La definición funcional completa de cada concepto está en el [PRD](PRD.md).
+Es la única fuente del glosario (el [`AGENTS.md` raíz](../AGENTS.md#6-idioma-y-nomenclatura) solo lo referencia). Si aparece un concepto nuevo, se añade aquí dentro del mismo cambio, con la definición confirmada por el humano. La definición funcional completa de cada concepto está en el [PRD](PRD.md).
 
 | Dominio (ES) | Código (EN) | Descripción |
 |---|---|---|
