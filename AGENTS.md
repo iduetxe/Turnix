@@ -32,7 +32,7 @@ Turnix/
 | Carpeta   | Responsabilidad | No hace |
 |-----------|-----------------|---------|
 | `docs/`   | PRD, arquitectura, decisiones (ADRs), contratos entre componentes, glosario, guías de usuario y de operación. | No contiene código ejecutable. |
-| `back/`   | API para el front, autenticación y roles (Administrador / Trabajador), aislamiento multi-tenant, persistencia, configuración del servicio, periodos, peticiones, validación en tiempo real de ediciones manuales, publicación, histórico anual, exportaciones (Excel/CSV, PDF, .ics) y orquestación de ejecuciones del solver. | No resuelve el modelo de optimización. |
+| `back/`   | API para el front, autenticación y roles (Superadministrador / Administrador / Trabajador), aislamiento multi-tenant, persistencia, configuración del servicio, periodos, peticiones, validación en tiempo real de ediciones manuales, publicación, histórico anual, exportaciones (Excel/CSV, PDF, .ics) y orquestación de ejecuciones del solver. | No resuelve el modelo de optimización. |
 | `solver/` | Construir y resolver el modelo CP-SAT a partir de una entrada autocontenida; devolver la solución, el progreso y, si no hay solución, un diagnóstico legible de las restricciones duras en conflicto. | No accede a la base de datos del back, no conoce usuarios ni tenants más allá del identificador que recibe, no guarda estado entre ejecuciones. |
 | `front/`  | Interfaz web responsive: escritorio para configurar y editar cuadrantes; móvil para consultar turnos, matriz anual y enviar peticiones. | No contiene reglas de negocio autoritativas: toda validación definitiva la hace el back. |
 | `arch/`   | Terraform para desplegar todo en Google Cloud: red, cómputo, base de datos, colas, secretos, IAM, observabilidad y entornos. También los workflows de CI/CD de `.github/` (workflows, sus scripts y sus tests): el agente de `arch/` es quien los modifica. | No contiene código de aplicación ni secretos en claro. |
@@ -248,6 +248,7 @@ Glosario de dominio (usar estos nombres en código para que los cinco componente
 | Servicio (tenant) | `Service` |
 | Perfil de trabajo | `Profile` |
 | Trabajador | `Worker` |
+| Superadministrador de plataforma | `PlatformAdmin` |
 | Contrato / dedicación | `Contract` |
 | Sección de mañana | `MorningSection` |
 | Turno de guardia | `OnCallShift` |
