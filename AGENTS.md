@@ -248,7 +248,7 @@ Glosario de dominio (usar estos nombres en código para que los cinco componente
 | Servicio (tenant) | `Service` |
 | Perfil de trabajo | `Profile` |
 | Trabajador | `Worker` |
-| Superadministrador de plataforma | `PlatformAdmin` |
+| Superadministrador | `SuperAdmin` |
 | Contrato / dedicación | `Contract` |
 | Sección de mañana | `MorningSection` |
 | Turno de guardia | `OnCallShift` |
