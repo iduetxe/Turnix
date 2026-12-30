@@ -6,7 +6,7 @@ Procedimiento completo para desplegar el entorno `dev` de Turnix en Google Cloud
 
 En los ejemplos se usa el proyecto ficticio `turnix-dev-example`; sustitúyelo por el ID real del proyecto de `dev`, que **nunca** se versiona.
 
-Para la guía práctica paso a paso, con los comandos listos para copiar, consulta [`arch/README.md`](../../arch/README.md); esta guía es la referencia completa (permisos, recuperación y resolución de problemas). El detalle del front está en [`front/README.md`](../../front/README.md) y el del back en [`back/README.md`](../../back/README.md).
+Para la guía práctica paso a paso, con los comandos listos para copiar, consulta [`arch/README.md`](../../arch/README.md); esta guía es la referencia completa (permisos, recuperación y resolución de problemas). El detalle del front está en [`front/README.md`](../../front/README.md) y el del back en [`back/README.md`](../../back/README.md). Para dar de alta el primer superadministrador de un entorno ya desplegado, ver la [guía del primer superadministrador](first-superadmin.md) (*Pendiente (#27)*).
 
 ## 1. Visión general
 
@@ -697,5 +697,6 @@ bash .github/tests/verify_back_test.sh          # verify-back.sh: /health, versi
 - Cambio de OpenSpec del despliegue continuo del back: `back-deploy-pipeline` (en `openspec/changes/` mientras está en curso; en `openspec/changes/archive/` una vez archivado).
 - Contratos entre componentes: [`docs/contracts/README.md`](../contracts/README.md).
 - Decisión de CI/CD: [ADR 0001](../adr/0001-ci-cd-github-actions-wif.md).
+- Alta del primer superadministrador de un entorno: [`docs/guides/first-superadmin.md`](first-superadmin.md) (*Pendiente (#27)*).
 - Reglas de infraestructura: [`arch/AGENTS.md`](../../arch/AGENTS.md).
 - Arquitectura de despliegue: [`docs/architecture.md`](../architecture.md).

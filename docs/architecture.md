@@ -18,7 +18,7 @@
 | Motor de cálculo | **Cloud Run (service, privado)** | Microservicio Python + OR-Tools CP-SAT dedicado en exclusiva a resolver cuadrantes. Una petición por instancia. |
 | Cola asíncrona | **Cloud Tasks** | Desacopla el back del solver; reintentos y control de concurrencia de los cálculos. |
 | Frontend web | **Firebase Hosting** | SPA responsive (React.js + TypeScript + Tailwind CSS + Radix UI), estáticos con CDN global. |
-| Autenticación | **Firebase Auth / Identity Platform** | Identidad de usuarios. Los roles (Superadministrador / Administrador / Trabajador) y la pertenencia a cada Servicio los gestiona el back en su base de datos. |
+| Autenticación | **Firebase Auth / Identity Platform** | Solo identidad de usuarios (uid y email), con email y contraseña y sin autorregistro. Los roles (Superadministrador / Administrador / Trabajador) y la pertenencia a cada Servicio los gestiona el back en su base de datos (ver §4 y [ADR 0002](adr/0002-autorizacion-bd-servicio-en-ruta.md)). |
 | Secretos | **Secret Manager** | Credenciales de BD y demás secretos inyectados como variables de entorno en Cloud Run. |
 | Imágenes | **Artifact Registry** | Imágenes de contenedor de `back` y `solver`. |
 | Observabilidad | **Cloud Logging / Monitoring** | Logs estructurados, métricas y alertas (p. ej. tiempos del solver frente al SLA). |
@@ -51,9 +51,14 @@ sequenceDiagram
 
 ## 4. Seguridad
 
-- El front obtiene un ID token de Firebase y lo envía en `Authorization: Bearer`. El back lo verifica con `firebase-admin`.
-- **Aislamiento multi-tenant:** todas las tablas de datos de un Servicio llevan `service_id`; el back filtra siempre por el tenant del usuario autenticado. Como defensa adicional se evaluará Row-Level Security de PostgreSQL (ADR pendiente).
-- **Roles y servicio activo:** el back resuelve en cada petición el rol del usuario y el Servicio sobre el que opera. Administradores y trabajadores solo operan en el Servicio al que pertenecen. El superadministrador (`SuperAdmin`) no pertenece a ningún Servicio: crea Servicios y sus administradores y elige en cada momento el Servicio activo, en el que tiene los mismos permisos que su administrador. El back valida siempre ese Servicio activo y nunca mezcla datos de Servicios distintos en una misma operación (PRD §3). El mecanismo concreto para indicar el Servicio activo está *Pendiente* de definir en su cambio de OpenSpec.
+- **Identidad (Firebase):** el front obtiene un ID token de Firebase y lo envía en `Authorization: Bearer`. El back lo verifica localmente con `firebase-admin`. Firebase **solo identifica** (uid y email): no se usan *custom claims* para roles ni Servicios. Sin token, o con un token inválido o caducado, el back responde `401`. Decisión en el [ADR 0002](adr/0002-autorizacion-bd-servicio-en-ruta.md); contrato en [`docs/contracts/README.md`](contracts/README.md#autenticación-bearerauth).
+- **Autorización en la base de datos, en cada petición:** con el uid verificado, el back consulta en su propia base de datos el usuario, su estado y sus permisos. Un uid que no existe en la BD o un usuario desactivado reciben `403`. Retirar un acceso o un rol tiene efecto inmediato, sin esperar a que caduque el token.
+- **Aislamiento multi-tenant:** todas las tablas de datos de un Servicio llevan `service_id`; el back filtra siempre por el Servicio de la ruta (`service_id`), después de comprobar que el usuario autenticado tiene acceso a él. Como defensa adicional se evaluará Row-Level Security de PostgreSQL (ADR pendiente).
+- **Roles y Servicio en la ruta:** administradores y trabajadores solo operan en el Servicio al que pertenecen. El superadministrador (`SuperAdmin`) no pertenece a ningún Servicio: crea Servicios y sus administradores y opera en el Servicio que elija con los mismos permisos que su administrador (PRD §3). Los endpoints que operan sobre datos de un Servicio siguen el patrón `/api/v1/services/{service_id}/...`: el Servicio sobre el que se opera es el `service_id` de la ruta, y el cambio de Servicio del `SuperAdmin` es cambiar ese `service_id`. Antes de cualquier acceso a datos el back comprueba la pertenencia al Servicio (o el rol `SuperAdmin`) y los repositorios filtran por ese `service_id`; nunca se mezclan datos de Servicios distintos en una misma operación.
+  - Sin pertenencia al Servicio ni rol `SuperAdmin`: `404`, igual que para un Servicio inexistente (no se revela si existe).
+  - Con acceso al Servicio pero sin el rol que exige la operación: `403`.
+  - Fuera de `/api/v1/services/{service_id}` solo hay rutas sin tenant: `GET /api/v1/me`, el alta de Servicios y `/internal/*`, además de las públicas `GET /health` y `GET /api/v1/ping`.
+- **Sin autorregistro:** las cuentas las crea solo el back con el Admin SDK de Firebase; el registro público está desactivado en Firebase y el front no ofrece registro. El primer superadministrador de cada entorno se crea con un comando del back ([guía](guides/first-superadmin.md), *Pendiente (#27)*).
 - El solver solo acepta invocaciones de la service account de Cloud Tasks; los endpoints `/internal/*` del back solo aceptan la service account del solver.
 - Cloud SQL sin IP pública; acceso desde Cloud Run por conector / VPC.
 - Ningún secreto en el repositorio ni en el estado de Terraform en claro.
