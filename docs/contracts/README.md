@@ -46,11 +46,48 @@ docs/contracts/openapi.yaml está desactualizado. Regenéralo con: cd back && uv
 
 ## Endpoints actuales
 
-| Método y ruta | `operationId` | Respuesta `200` |
-|---|---|---|
-| `GET /health` | `getHealth` | `{"status":"ok"}` |
-| `GET /api/v1/ping` | `getPing` | `{"message":"pong","version":"<string>"}` |
+| Método y ruta | `operationId` | Seguridad | Respuesta `200` | Estado |
+|---|---|---|---|---|
+| `GET /health` | `getHealth` | Pública | `{"status":"ok"}` | En `openapi.yaml` |
+| `GET /api/v1/ping` | `getPing` | Pública | `{"message":"pong","version":"<string>"}` | En `openapi.yaml` |
+| `GET /api/v1/me` | `getMe` | `bearerAuth` | `{"name":"<string>","email":"<string>","is_super_admin":<boolean>}` ([ejemplo](examples/me-response.json)) | *Pendiente (#27)* |
 
 - `GET /health` es la sonda de vida (liveness) y está fuera del prefijo versionado `/api/v1`.
-- El documento declara `servers: [{url: "/"}]` y `security: []` en cada operación: hoy ambas son públicas (sin autenticación). Cuando llegue Firebase Auth se añadirá su `securityScheme` y cambiará `security` en las operaciones de `/api/v1`.
+- El documento declara `servers: [{url: "/"}]` y `security: []` en `GET /health` y `GET /api/v1/ping`, que son y seguirán siendo públicas (sin autenticación). El resto de operaciones de `/api/v1` exigen `bearerAuth` ([sección siguiente](#autenticación-bearerauth)). Hoy `openapi.yaml` aún no incluye el `securityScheme` ni `GET /api/v1/me`: los añade el back al implementarlos y regenerar el fichero (*Pendiente (#27)*).
 - En `GET /api/v1/ping`, `version` es la versión desplegada del back (`APP_VERSION`; por defecto, la versión del paquete `turnix-back`).
+
+### `GET /api/v1/me` (*Pendiente (#27)*)
+
+Devuelve los datos del usuario autenticado, tal como están guardados en la base de datos del back:
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `name` | `string` | Nombre del usuario. |
+| `email` | `string` | Email del usuario. |
+| `is_super_admin` | `boolean` | `true` si el usuario es superadministrador (`SuperAdmin`). |
+
+| Código | Cuándo |
+|---|---|
+| `200` | Usuario autenticado y activo en la BD. Cuerpo como [`examples/me-response.json`](examples/me-response.json). |
+| `401` | Sin cabecera `Authorization`, o con un token inválido, caducado o mal formado. |
+| `403` | Token válido, pero el uid no existe en la BD o el usuario está desactivado. |
+
+El ejemplo [`examples/me-response.json`](examples/me-response.json) (datos ficticios) lo usan el back en el test del endpoint y el front en sus mocks.
+
+## Autenticación (`bearerAuth`)
+
+Contrato fijado por el cambio de OpenSpec `auth-authorization-docs` (issue #25; spec `api-auth`) y decisión en el [ADR 0002](../adr/0002-autorizacion-bd-servicio-en-ruta.md). Su reflejo en `openapi.yaml` está *Pendiente (#27)*.
+
+- **Esquema de seguridad `bearerAuth`**: HTTP bearer (`type: http`, `scheme: bearer`, `bearerFormat: JWT`), lo que genera FastAPI con `HTTPBearer`. El nombre `bearerAuth` y el `operationId` `getMe` son normativos: el `openapi.yaml` regenerado debe usarlos tal cual.
+- **Token**: el front envía el ID token de Firebase del usuario en la cabecera `Authorization: Bearer <ID token>`. El back lo verifica y resuelve el usuario y sus permisos en su propia base de datos a partir del uid; no lee roles ni servicios de claims del token.
+- **Operaciones afectadas**: todas las de `/api/v1` salvo las declaradas públicas (`GET /api/v1/ping`). `GET /health` queda fuera de `/api/v1` y es pública.
+- **Códigos de error**:
+
+  | Código | Cuándo |
+  |---|---|
+  | `401` | Sin token, o con un token inválido, caducado o mal formado. |
+  | `403` | Token válido, pero el uid no existe en la BD o el usuario está desactivado. |
+  | `404` | En `/api/v1/services/{service_id}/...`, el usuario no pertenece a ese Servicio ni es `SuperAdmin` (mismo código que para un `service_id` inexistente: no se revela si existe). |
+  | `403` | En `/api/v1/services/{service_id}/...`, el usuario tiene acceso al Servicio pero no el rol que exige la operación. |
+
+- **Rutas**: los endpoints que operan sobre datos de un Servicio siguen el patrón `/api/v1/services/{service_id}/...`. Fuera de ese prefijo solo hay rutas sin tenant: `GET /api/v1/me`, el alta de servicios y `/internal/*` (estas últimas autenticadas con OIDC de la service account del solver, no con `bearerAuth`).
