@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Publicación reproducible del back
-Un script de `arch/` SHALL construir la imagen del back con Docker local para `linux/amd64`, etiquetarla con la versión (por defecto `<X.Y.Z>-<sha>`: la `version` de `[project]` en `back/pyproject.toml` y los 7 primeros caracteres del commit de Git), subirla al repositorio del entorno y desplegarla en el servicio, sin modificar recursos si falla algún paso previo.
+Un script de `back/` SHALL construir la imagen del back con Docker local para `linux/amd64`, etiquetarla con la versión (por defecto `<X.Y.Z>-<sha>`: la `version` de `[project]` en `back/pyproject.toml` y los 7 primeros caracteres del commit de Git), subirla al repositorio del entorno y desplegarla en el servicio, sin modificar recursos si falla algún paso previo.
 
 #### Scenario: Argumentos ausentes
 - **WHEN** se ejecuta el script sin argumentos

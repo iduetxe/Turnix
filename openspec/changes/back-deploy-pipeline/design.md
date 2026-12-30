@@ -27,12 +27,12 @@ Ver `proposal.md` (Why). Estado actual relevante:
 ### D1. Workflow `deploy-back.yml` independiente, espejo de `deploy-front.yml`
 `on: push: branches: [main]` y `workflow_dispatch`; `permissions: contents: read` a nivel superior. Jobs: `checks` (`uses: ./.github/workflows/back-checks.yml`) → `deploy` (`needs: checks`, `environment: dev` con `url: vars.BACK_API_URL`, `permissions: contents: read, id-token: write`, `timeout-minutes: 20`). `concurrency: { group: deploy-back-dev, cancel-in-progress: false }`.
 
-Pasos de `deploy`: comprobar variables → `checkout` (`persist-credentials: false`) → calcular versión (D2) → `google-github-actions/auth` (WIF, SA del back) → `google-github-actions/setup-gcloud` → `gcloud auth configure-docker <region>-docker.pkg.dev --quiet` → `arch/scripts/deploy-back.sh "$GCP_PROJECT_ID" "$GCP_REGION" "$BACK_VERSION"` → `.github/scripts/verify-back.sh "$BACK_API_URL" "$BACK_VERSION"`.
+Pasos de `deploy`: comprobar variables → `checkout` (`persist-credentials: false`) → calcular versión (D2) → `google-github-actions/auth` (WIF, SA del back) → `google-github-actions/setup-gcloud` → `gcloud auth configure-docker <region>-docker.pkg.dev --quiet` → `back/scripts/deploy-back.sh "$GCP_PROJECT_ID" "$GCP_REGION" "$BACK_VERSION"` → `.github/scripts/verify-back.sh "$BACK_API_URL" "$BACK_VERSION"`.
 
 *Alternativa descartada:* un único `deploy.yml` back → front (decisión del humano: independientes; evita reestructurar el workflow del front y sus tests). Grupo de concurrencia propio para que front y back no se esperen.
 
-### D2. Versión `X.Y.Z-<sha7>` calculada por un script de `arch/`
-Nuevo `arch/scripts/back-version.sh` (sin argumentos; opcionalmente la raíz del repo) que imprime `<version de [project] en back/pyproject.toml>-<git rev-parse --short=7 HEAD>` y falla con mensaje que nombra `back/pyproject.toml` si no encuentra la versión. Solo builtins de bash + `git` (lectura de `pyproject.toml` línea a línea dentro de la sección `[project]`, igual que `set_pyproject_version` de `create-release.sh`). El resultado se valida contra el patrón de etiqueta de Docker.
+### D2. Versión `X.Y.Z-<sha7>` calculada por un script del back
+Nuevo `back/scripts/back-version.sh` (sin argumentos; opcionalmente la raíz del repo) que imprime `<version de [project] en back/pyproject.toml>-<git rev-parse --short=7 HEAD>` y falla con mensaje que nombra `back/pyproject.toml` si no encuentra la versión. Solo builtins de bash + `git` (lectura de `pyproject.toml` línea a línea dentro de la sección `[project]`, igual que `set_pyproject_version` de `create-release.sh`). El resultado se valida contra el patrón de etiqueta de Docker.
 
 - `deploy-back.sh` usa `back-version.sh` cuando no recibe versión (cambia el default de `api-deployment`). La versión explícita sigue funcionando igual.
 - El workflow llama a `back-version.sh` una vez, exporta `BACK_VERSION` a `$GITHUB_ENV` y lo pasa **explícitamente** a `deploy-back.sh` y a la verificación, para que ambos usen exactamente el mismo valor.
@@ -58,6 +58,17 @@ Nuevo `.github/scripts/verify-back.sh <url_base> <version_esperada>`, análogo a
 
 ### D6. Tests estructurales
 `.github/tests/test_workflows.py` añade `DeployBackTest` con las mismas reglas que `DeployFrontTest` adaptadas: disparadores (`push` a `main` + `workflow_dispatch`), `checks` reutiliza `back-checks.yml` y es `needs` de `deploy`, `environment: dev`, `id-token: write` solo en `deploy`, concurrencia `deploy-back-dev` sin cancelación, las cinco `vars.*` comprobadas antes de `auth`, `auth` con `vars.GCP_BACK_DEPLOY_SERVICE_ACCOUNT` (nunca la del front), `back-version.sh` → `deploy-back.sh` con la versión → `verify-back.sh` en ese orden, sin identificadores codificados. El job `workflows` de `ci.yml` ejecuta también `verify_back_test.sh` (y ya ejecuta `shellcheck .github/scripts/*.sh .github/tests/*.sh`).
+
+### D8. Scripts de publicación del back en `back/scripts/`, con tests en pytest
+Decisión del humano durante la implementación: los scripts de publicación de cada componente viven en su carpeta, como `front/scripts/deploy.sh` (con su test `front/scripts/deploy.test.ts` en vitest). `deploy-back.sh` se mueve de `arch/scripts/` a `back/scripts/` y `back-version.sh` se crea allí; ambos pasan a ser del agente de `back/`. `arch/scripts/` conserva `create-release.sh`.
+
+- Tests en el stack del back (pytest), no en bash: `back/tests/unit/scripts/test_back_version.py` y `test_deploy_back.py` ejecutan el script con `subprocess` y un `PATH` temporal que solo contiene herramientas falsas (`git`, `docker`, `gcloud`) que registran sus llamadas, y un `back/pyproject.toml` de ejemplo en un repositorio temporal. Sin red ni credenciales: cuentan como unitarios y entran en `uv run pytest`, así que `back-checks.yml` (PRs y puerta del despliegue) los ejecuta sin cambios en los workflows. Cubren los mismos casos que los tests bash que sustituyen.
+- `shellcheck scripts/*.sh` queda como comando local en `back/AGENTS.md` (igual que hoy en `arch/`); no se añade a CI.
+- `back/.dockerignore` excluye `scripts/`: no forman parte de la imagen.
+- `verify-back.sh` se queda en `.github/scripts/` junto a `verify-site.sh`: es parte del workflow, no del componente.
+- Las rutas relativas no cambian de profundidad (`back/scripts/` → raíz del repo a `../..`), así que la lógica de los scripts no cambia.
+
+*Alternativa descartada:* mantenerlos en `arch/scripts/` (heredado de `back-skeleton` D9), incoherente con el front.
 
 ### D7. Impacto multi-tenant
 Ninguno: no se leen ni escriben datos de ningún Servicio.

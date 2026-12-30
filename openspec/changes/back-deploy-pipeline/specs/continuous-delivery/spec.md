@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Despliegue automático del back desde main
-Cada push a `main` SHALL desplegar el back en el servicio Cloud Run `turnix-dev-back` del entorno `dev`, usando el procedimiento de publicación de `arch/`. Ninguna otra rama ni evento de PR MUST desplegar el back. El despliegue del back MUST NOT depender del despliegue del front.
+Cada push a `main` SHALL desplegar el back en el servicio Cloud Run `turnix-dev-back` del entorno `dev`, usando el procedimiento de publicación de `back/`. Ninguna otra rama ni evento de PR MUST desplegar el back. El despliegue del back MUST NOT depender del despliegue del front.
 
 #### Scenario: Merge de una release en main
 - **GIVEN** el servicio `turnix-dev-back` del proyecto de `dev`, un back en verde y `back/pyproject.toml` con `version = "0.3.0"`
