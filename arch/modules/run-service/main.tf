@@ -57,7 +57,7 @@ resource "google_cloud_run_v2_service" "this" {
     }
   }
 
-  # Las publicaciones las hace gcloud (arch/scripts/deploy-back.sh): Terraform no
+  # Las publicaciones las hace gcloud (back/scripts/deploy-back.sh): Terraform no
   # revierte la imagen ni los campos de cliente que gcloud añade (design D8).
   lifecycle {
     ignore_changes = [

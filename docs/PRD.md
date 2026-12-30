@@ -1,6 +1,6 @@
 # **Product Requirements Document (PRD): Turnix** 
 
-|**Versión**|1.5 (MVP Generalizado — Equidad por Día Individual y Cuotas<br>Mensuales por Día)|
+|**Versión**|1.6 (MVP Generalizado — Equidad por Día Individual, Cuotas<br>Mensuales por Día y Superadministrador de Plataforma)|
 |---|---|
 |**Estado**|Validado con feedback de cliente para inicio de desarrollo|
 |**Fecha**|Diciembre de 2026|
@@ -90,15 +90,16 @@ A continuación se muestra cómo se modela un servicio real utilizando las dos c
 
 |**Rol**|**Descripción**|**Acciones Principales**|
 |---|---|---|
-|**Administrador del**|Jefe de servicio,|Configurar perfiles, secciones de|
-|**Servicio**|coordinador o persona<br>encargada de elaborar<br>los cuadrantes.|mañana, regímenes de guardia y<br>temporadas; gestionar plantilla,<br>contratos y cuotas mínimas por día;<br>abrir periodos de planificación (1 a 4|
+|**Superadministrador**<br>**(Plataforma)**|Responsable de la plataforma Turnix. No pertenece a ningún servicio concreto.|Crear nuevos servicios (tenants); crear el administrador de cada servicio; cambiar entre servicios para operar en cualquiera de ellos. Dentro del servicio en el que esté operando tiene los mismos permisos que su administrador (incluido dar de alta nuevos trabajadores).|
+|**Administrador del**<br>**Servicio**|Jefe de servicio, coordinador o persona encargada de elaborar los cuadrantes.|Configurar perfiles, secciones de mañana, regímenes de guardia y temporadas; gestionar plantilla (incluido dar de alta nuevos trabajadores), contratos y cuotas mínimas por día; abrir periodos de planificación (1 a 4 meses); ejecutar el generador, ajustar manualmente y publicar el cuadrante.|
+|**Trabajador**<br>**(Especialista)**|Miembro de la plantilla adscrito al servicio.|Consultar el cuadrante publicado y su balance anual acumulado (desglosado de lunes a domingo y festivos), revisar sus actividades fijas, elegir bloque de festivos, enviar peticiones y vacaciones para el periodo abierto y exportar sus turnos a su calendario personal.|
 
+**Reglas de alta y acceso:**
 
-
-|**Rol**|**Descripción**|**Acciones Principales**|
-|---|---|---|
-|||meses); ejecutar el generador, ajustar<br>manualmente y publicar el cuadrante.|
-|**Trabajador**<br>**(Especialista)**|Miembro de la plantilla<br>adscrito al servicio.|Consultar el cuadrante publicado y su<br>balance anual acumulado (desglosado<br>de lunes a domingo y festivos), revisar<br>sus actividades fijas, elegir bloque de<br>festivos, enviar peticiones y vacaciones<br>para el periodo abierto y exportar sus<br>turnos a su calendario personal.|
+- **Alta de servicios:** solo el superadministrador puede crear un servicio nuevo y su administrador.
+- **Alta de trabajadores:** la realizan el administrador del servicio o el superadministrador. No existe el autorregistro: nadie accede a un servicio sin haber sido dado de alta en él.
+- **Cambio de servicio:** el superadministrador elige en cada momento el servicio en el que opera y solo ve y modifica los datos de ese servicio, con los mismos permisos que su administrador. El cambio de servicio nunca mezcla datos de servicios distintos en una misma vista u operación.
+- El administrador y el trabajador solo tienen acceso al servicio al que pertenecen.
 
 
 
@@ -190,7 +191,7 @@ El motor de cálculo de Turnix distingue estrictamente entre **restricciones dur
 
 - **Usabilidad y diseño responsive:** Aplicación web accesible desde escritorio (optimizada para la gestión y edición de cuadrantes) y desde móvil (optimizada para consulta de turnos, matriz anual y envío de peticiones). 
 
-- **Seguridad y Privacidad:** Autenticación con control de acceso basado en roles (Administrador / Trabajador) y aislamiento estricto de datos entre servicios (multi-tenant). No se almacenan datos clínicos ni de pacientes. 
+- **Seguridad y Privacidad:** Autenticación con control de acceso basado en roles (Superadministrador / Administrador / Trabajador) y aislamiento estricto de datos entre servicios (multi-tenant). No se almacenan datos clínicos ni de pacientes. 
 
 ## **7. Fuera de Alcance (Futuras Versiones)** 
 

@@ -26,6 +26,9 @@ back/
 ├── docker-compose.yml        ← servicios `db` (desarrollo) y `db-test` (tests de integración)
 ├── .env.test                 ← variables de conexión a `db-test` (sin secretos reales)
 ├── alembic/                  ← migraciones
+├── scripts/                  ← publicación en Cloud Run (no entran en la imagen; design D8 de back-deploy-pipeline)
+│   ├── back-version.sh       ← versión publicada: <version de [project] en pyproject.toml>-<sha7>
+│   └── deploy-back.sh        ← docker build + push → gcloud run services update
 ├── src/turnix_back/
 │   ├── main.py               ← creación de la app FastAPI
 │   ├── config.py             ← settings desde variables de entorno (pydantic-settings)
@@ -41,6 +44,7 @@ back/
 │   └── exports/              ← PDF, Excel/CSV, ICS
 └── tests/
     ├── unit/                 ← dominio y servicios sin BD
+    │   └── scripts/          ← tests de scripts/ con git, docker y gcloud falsos (sin GCP)
     ├── integration/          ← API + Postgres real
     └── contract/             ← conformidad con docs/contracts/
 ```
@@ -50,7 +54,7 @@ Dependencias permitidas entre capas: `api → services → (domain, repositories
 ## Convenciones
 
 - Código, nombres y mensajes de log en inglés; mensajes de error para el usuario en español (vía claves i18n o textos centralizados).
-- Usa los nombres del glosario del `AGENTS.md` raíz (`Worker`, `Profile`, `Roster`, `PostShiftRest`...).
+- Usa los nombres del glosario ([`docs/glossary.md`](../docs/glossary.md)) (`Worker`, `Profile`, `Roster`, `PostShiftRest`...).
 - Tipado completo; nada de `Any` salvo frontera justificada.
 - Fechas: `date` para días de cuadrante; `datetime` siempre con zona horaria (UTC en BD, `Europe/Madrid` para presentación y cálculo de días).
 - Endpoints en plural y kebab-case (`/planning-periods/{id}/solver-runs`); errores con formato `application/problem+json`.
@@ -61,9 +65,9 @@ Dependencias permitidas entre capas: `api → services → (domain, repositories
 
 - Toda tabla con datos de un Servicio tiene `service_id NOT NULL` con índice y FK.
 - Los repositorios **exigen** el contexto de tenant; no existen consultas "globales" sobre datos de tenant fuera de tareas administrativas explícitas.
-- Cada endpoint declara el rol requerido (Administrador / Trabajador). Un Trabajador solo ve sus propios datos personales (peticiones, balance) y el cuadrante **publicado** de su Servicio.
+- Cada endpoint declara el rol requerido (Superadministrador / Administrador / Trabajador). El Superadministrador (`SuperAdmin`) no pertenece a ningún Servicio: opera sobre el Servicio activo que haya elegido, con los mismos permisos que su Administrador, y es el único que puede crear Servicios y sus Administradores. El tenant de cada petición se resuelve siempre en el back (pertenencia o Servicio activo validado), nunca a partir de un `service_id` sin validar enviado por el cliente. Un Trabajador solo ve sus propios datos personales (peticiones, balance) y el cuadrante **publicado** de su Servicio.
 - Endpoints `/internal/*`: solo aceptan el token OIDC de la service account del solver; nunca expuestos al front.
-- Cada cambio que añade un endpoint o tabla de tenant añade un test de aislamiento (un usuario de otro Servicio recibe 404/403).
+- Cada cambio que añade un endpoint o tabla de tenant añade un test de aislamiento (un usuario de otro Servicio recibe 404/403) y, cuando aplique, que el Superadministrador solo accede a los datos de su Servicio activo.
 
 ## Reglas de negocio
 
@@ -95,6 +99,12 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy src
 docker compose up -d db-test              # necesario para los tests de integración
 uv run pytest                             # unitarios + integración + contrato
+uv run pytest tests/unit/scripts          # tests de scripts/ (herramientas falsas, sin GCP)
+shellcheck scripts/*.sh                   # lint de los scripts (local; no está en CI)
+
+# Publicación en dev (requiere credenciales y aprobación del humano)
+gcloud auth configure-docker europe-southwest1-docker.pkg.dev
+bash scripts/deploy-back.sh <project_id> europe-southwest1 [version]   # version por defecto: scripts/back-version.sh
 ```
 
 ## Tests unitarios (obligatorios)
@@ -172,3 +182,4 @@ Los tests de integración se marcan con `@pytest.mark.integration`, de modo que 
 - No desactivar la verificación de tokens "para desarrollo"; usa el emulador de Firebase Auth.
 - No ejecutar SQL crudo con interpolación de strings.
 - No añadir dependencias sin justificarlo en el `design.md` del cambio.
+- Los tests de `scripts/` ejecutan los scripts con `git`, `docker` y `gcloud` falsos en un `PATH` temporal: nunca invocan nada real contra Google Cloud. La publicación real con `scripts/deploy-back.sh` solo se ejecuta con aprobación explícita del humano (o desde el workflow `deploy-back.yml` en `main`).

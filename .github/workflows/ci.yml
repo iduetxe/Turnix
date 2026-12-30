@@ -64,5 +64,8 @@ jobs:
       - name: Test de verify-site.sh
         run: bash .github/tests/verify_site_test.sh
 
+      - name: Test de verify-back.sh
+        run: bash .github/tests/verify_back_test.sh
+
       - name: shellcheck
         run: shellcheck .github/scripts/*.sh .github/tests/*.sh

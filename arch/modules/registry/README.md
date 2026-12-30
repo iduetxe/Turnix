@@ -37,7 +37,7 @@ module "registry" {
 }
 ```
 
-Para subir imágenes desde una máquina local hace falta `gcloud auth configure-docker <region>-docker.pkg.dev` (lo usa [`arch/scripts/deploy-back.sh`](../../scripts/deploy-back.sh)).
+Para subir imágenes desde una máquina local hace falta `gcloud auth configure-docker <region>-docker.pkg.dev` (lo usa [`back/scripts/deploy-back.sh`](../../../back/scripts/deploy-back.sh)).
 
 ## Tests
 

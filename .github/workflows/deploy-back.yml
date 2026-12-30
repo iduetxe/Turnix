@@ -1,0 +1,95 @@
+# Despliegue continuo del back: cada push a main (merge de release/* o
+# hotfix/*) repite las comprobaciones del back y, solo si pasan, publica la
+# imagen en el servicio Cloud Run de dev con back/scripts/deploy-back.sh y
+# verifica /health y la versión de /api/v1/ping. Design D1, D2, D4 y D5 de
+# back-deploy-pipeline.
+#
+# Independiente del workflow del front: grupo de concurrencia propio, así que front
+# y back se despliegan en paralelo y ninguno depende del resultado del otro.
+#
+# workflow_dispatch solo sirve desde main: desde otra rama la federación de
+# identidad rechaza el token.
+#
+# La versión publicada (<X.Y.Z>-<sha7>) se calcula una sola vez con
+# back/scripts/back-version.sh y se pasa explícitamente a la publicación y a la
+# verificación para que ambas usen exactamente el mismo valor.
+name: deploy-back
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un solo despliegue del back a dev a la vez; el que está en curso no se cancela.
+concurrency:
+  group: deploy-back-dev
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: checks
+    uses: ./.github/workflows/back-checks.yml
+
+  deploy:
+    name: deploy
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: dev
+      url: ${{ vars.BACK_API_URL }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_REGION }}
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_BACK_DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_BACK_DEPLOY_SERVICE_ACCOUNT }}
+      BACK_API_URL: ${{ vars.BACK_API_URL }}
+    steps:
+      - name: Comprobar variables del entorno dev
+        run: |
+          missing=0
+          for name in GCP_PROJECT_ID GCP_REGION GCP_WORKLOAD_IDENTITY_PROVIDER GCP_BACK_DEPLOY_SERVICE_ACCOUNT BACK_API_URL; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Falta la variable '$name' en el entorno 'dev' de GitHub"
+              missing=1
+            fi
+          done
+          if [[ "$missing" -ne 0 ]]; then
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Calcular la versión publicada
+        run: |
+          version="$(bash back/scripts/back-version.sh)"
+          echo "Versión del back: $version"
+          echo "BACK_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Autenticación en Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_BACK_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Instalar gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Configurar Docker para Artifact Registry
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - name: Publicar en Cloud Run (dev)
+        run: bash back/scripts/deploy-back.sh "$GCP_PROJECT_ID" "$GCP_REGION" "$BACK_VERSION"
+
+      - name: Verificar el back publicado
+        run: bash .github/scripts/verify-back.sh "$BACK_API_URL" "$BACK_VERSION"

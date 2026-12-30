@@ -61,7 +61,7 @@ Una release GitFlow sale de `develop`, se integra en `main` (con el tag `vX.Y.Z`
 4. Comprobar y avisar:
    - Si la PR contra `develop` sigue abierta, recordar al humano que la mergee.
    - Estado del despliegue del front: `gh run list --repo iduetxe/Turnix --workflow deploy-front.yml --limit 1`.
-   - El back **no** se despliega con la release: si la release trae cambios de `back/`, recordar `arch/scripts/deploy-back.sh <project_id> <region>` (ver `arch/README.md`).
+   - Estado del despliegue del back (se despliega con la release, versión `X.Y.Z-<sha7>`): `gh run list --repo iduetxe/Turnix --workflow deploy-back.yml --limit 1`. Si falla, ver el diagnóstico en `docs/guides/deploy-dev.md` §11.6.
 5. Informar con la URL de la GitHub Release.
 
 ## Prohibido

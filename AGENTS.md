@@ -32,7 +32,7 @@ Turnix/
 | Carpeta   | Responsabilidad | No hace |
 |-----------|-----------------|---------|
 | `docs/`   | PRD, arquitectura, decisiones (ADRs), contratos entre componentes, glosario, guías de usuario y de operación. | No contiene código ejecutable. |
-| `back/`   | API para el front, autenticación y roles (Administrador / Trabajador), aislamiento multi-tenant, persistencia, configuración del servicio, periodos, peticiones, validación en tiempo real de ediciones manuales, publicación, histórico anual, exportaciones (Excel/CSV, PDF, .ics) y orquestación de ejecuciones del solver. | No resuelve el modelo de optimización. |
+| `back/`   | API para el front, autenticación y roles (Superadministrador / Administrador / Trabajador), aislamiento multi-tenant, persistencia, configuración del servicio, periodos, peticiones, validación en tiempo real de ediciones manuales, publicación, histórico anual, exportaciones (Excel/CSV, PDF, .ics) y orquestación de ejecuciones del solver. | No resuelve el modelo de optimización. |
 | `solver/` | Construir y resolver el modelo CP-SAT a partir de una entrada autocontenida; devolver la solución, el progreso y, si no hay solución, un diagnóstico legible de las restricciones duras en conflicto. | No accede a la base de datos del back, no conoce usuarios ni tenants más allá del identificador que recibe, no guarda estado entre ejecuciones. |
 | `front/`  | Interfaz web responsive: escritorio para configurar y editar cuadrantes; móvil para consultar turnos, matriz anual y enviar peticiones. | No contiene reglas de negocio autoritativas: toda validación definitiva la hace el back. |
 | `arch/`   | Terraform para desplegar todo en Google Cloud: red, cómputo, base de datos, colas, secretos, IAM, observabilidad y entornos. También los workflows de CI/CD de `.github/` (workflows, sus scripts y sus tests): el agente de `arch/` es quien los modifica. | No contiene código de aplicación ni secretos en claro. |
@@ -241,28 +241,10 @@ Siempre se sigue **GitFlow**. **Prohibido hacer commit directamente en `main` o 
 - **Mensajes de commit y PRs:** español, con el formato `#<nº-issue> :: <explicación>`.
 - **Textos visibles para el usuario:** español (preparado para i18n).
 
-Glosario de dominio (usar estos nombres en código para que los cinco componentes hablen igual):
+**Glosario de dominio:** los nombres de dominio y su equivalente en código están en [`docs/glossary.md`](docs/glossary.md), que es la única fuente. Todos los componentes usan esos nombres en código para hablar igual.
 
-| Dominio (ES) | Código (EN) |
-|---|---|
-| Servicio (tenant) | `Service` |
-| Perfil de trabajo | `Profile` |
-| Trabajador | `Worker` |
-| Contrato / dedicación | `Contract` |
-| Sección de mañana | `MorningSection` |
-| Turno de guardia | `OnCallShift` |
-| Turno de apoyo de mañana | `SupportShift` |
-| Régimen de día | `DayRegime` |
-| Temporada (normal / baja actividad) | `Season` |
-| Saliente | `PostShiftRest` |
-| Actividad fija | `FixedActivity` |
-| Bloque de festivos | `HolidayBlock` |
-| Periodo de planificación | `PlanningPeriod` |
-| Petición | `Request` |
-| Cuadrante | `Roster` |
-| Saldo / contador anual | `AnnualBalance` |
-
-Si aparece un concepto nuevo, se añade aquí y en `docs/` dentro del mismo cambio de OpenSpec.
+- El glosario debe reflejar siempre los términos que realmente se usan en el código y la documentación. Si un cambio renombra, añade o retira un concepto de dominio, actualiza `docs/glossary.md` en el mismo cambio de OpenSpec.
+- **Si aparece un término nuevo, el agente se detiene y pregunta al humano por su definición** (y, si no está claro, por su nombre en código) antes de añadirlo al glosario o usarlo en código. Nunca se inventa ni se deduce una definición.
 
 ## 7. Definición de terminado (global)
 

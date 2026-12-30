@@ -12,7 +12,7 @@ Servicio Cloud Run genérico con identidad propia (spec `api-deployment`, design
 
 ### Imagen y publicaciones
 
-La imagen inicial por defecto es `us-docker.pkg.dev/cloudrun/container/hello`, para que el primer `apply` no dependa de una imagen todavía inexistente (su servidor responde `200` en cualquier ruta, así que la sonda de vida pasa hasta la primera publicación). Después, las versiones se publican con `gcloud run services update` ([`arch/scripts/deploy-back.sh`](../../scripts/deploy-back.sh)), por lo que el servicio tiene `lifecycle.ignore_changes` sobre `template[0].containers[0].image`, `client` y `client_version`: Terraform no revierte la imagen publicada. Cualquier otra deriva aparece en `plan`.
+La imagen inicial por defecto es `us-docker.pkg.dev/cloudrun/container/hello`, para que el primer `apply` no dependa de una imagen todavía inexistente (su servidor responde `200` en cualquier ruta, así que la sonda de vida pasa hasta la primera publicación). Después, las versiones se publican con `gcloud run services update` ([`back/scripts/deploy-back.sh`](../../../back/scripts/deploy-back.sh)), por lo que el servicio tiene `lifecycle.ignore_changes` sobre `template[0].containers[0].image`, `client` y `client_version`: Terraform no revierte la imagen publicada. Cualquier otra deriva aparece en `plan`.
 
 La API `run.googleapis.com` se habilita en [`arch/bootstrap/`](../../bootstrap/), no en el módulo.
 
