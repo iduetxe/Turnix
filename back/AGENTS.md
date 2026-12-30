@@ -50,7 +50,7 @@ Dependencias permitidas entre capas: `api → services → (domain, repositories
 ## Convenciones
 
 - Código, nombres y mensajes de log en inglés; mensajes de error para el usuario en español (vía claves i18n o textos centralizados).
-- Usa los nombres del glosario del `AGENTS.md` raíz (`Worker`, `Profile`, `Roster`, `PostShiftRest`...).
+- Usa los nombres del glosario ([`docs/glossary.md`](../docs/glossary.md)) (`Worker`, `Profile`, `Roster`, `PostShiftRest`...).
 - Tipado completo; nada de `Any` salvo frontera justificada.
 - Fechas: `date` para días de cuadrante; `datetime` siempre con zona horaria (UTC en BD, `Europe/Madrid` para presentación y cálculo de días).
 - Endpoints en plural y kebab-case (`/planning-periods/{id}/solver-runs`); errores con formato `application/problem+json`.
@@ -61,9 +61,9 @@ Dependencias permitidas entre capas: `api → services → (domain, repositories
 
 - Toda tabla con datos de un Servicio tiene `service_id NOT NULL` con índice y FK.
 - Los repositorios **exigen** el contexto de tenant; no existen consultas "globales" sobre datos de tenant fuera de tareas administrativas explícitas.
-- Cada endpoint declara el rol requerido (Administrador / Trabajador). Un Trabajador solo ve sus propios datos personales (peticiones, balance) y el cuadrante **publicado** de su Servicio.
+- Cada endpoint declara el rol requerido (Superadministrador / Administrador / Trabajador). El Superadministrador (`SuperAdmin`) no pertenece a ningún Servicio: opera sobre el Servicio activo que haya elegido, con los mismos permisos que su Administrador, y es el único que puede crear Servicios y sus Administradores. El tenant de cada petición se resuelve siempre en el back (pertenencia o Servicio activo validado), nunca a partir de un `service_id` sin validar enviado por el cliente. Un Trabajador solo ve sus propios datos personales (peticiones, balance) y el cuadrante **publicado** de su Servicio.
 - Endpoints `/internal/*`: solo aceptan el token OIDC de la service account del solver; nunca expuestos al front.
-- Cada cambio que añade un endpoint o tabla de tenant añade un test de aislamiento (un usuario de otro Servicio recibe 404/403).
+- Cada cambio que añade un endpoint o tabla de tenant añade un test de aislamiento (un usuario de otro Servicio recibe 404/403) y, cuando aplique, que el Superadministrador solo accede a los datos de su Servicio activo.
 
 ## Reglas de negocio
 

@@ -12,7 +12,7 @@ Lee primero el [`AGENTS.md` de la raíz](../AGENTS.md). Este fichero añade las 
 docs/
 ├── PRD.md                  ← requisitos de producto (fuente de verdad)
 ├── architecture.md         ← arquitectura de despliegue y flujos
-├── glossary.md             ← glosario de dominio ES ↔ EN (refleja la tabla del AGENTS.md raíz)
+├── glossary.md             ← glosario de dominio ES ↔ EN con descripción (única fuente)
 ├── adr/                    ← Architecture Decision Records
 │   └── NNNN-titulo-corto.md
 ├── contracts/              ← contratos entre componentes (fuente de verdad técnica)

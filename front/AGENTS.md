@@ -44,7 +44,7 @@ front/
 ## Convenciones
 
 - Código e identificadores en inglés; **todo texto visible en español** y en ficheros de i18n, nunca literal en componentes.
-- Nombres del glosario del `AGENTS.md` raíz en tipos y componentes.
+- Nombres del glosario ([`docs/glossary.md`](../docs/glossary.md)) en tipos y componentes.
 - Componentes funcionales y hooks; un componente por fichero; `features/*` no importan de otras `features/*` (lo compartido va a `components/` o `lib/`).
 - Fechas con zona `Europe/Madrid`; usar `date-fns` — nunca aritmética manual de fechas.
 

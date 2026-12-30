@@ -18,7 +18,7 @@
 | Motor de cálculo | **Cloud Run (service, privado)** | Microservicio Python + OR-Tools CP-SAT dedicado en exclusiva a resolver cuadrantes. Una petición por instancia. |
 | Cola asíncrona | **Cloud Tasks** | Desacopla el back del solver; reintentos y control de concurrencia de los cálculos. |
 | Frontend web | **Firebase Hosting** | SPA responsive (React.js + TypeScript + Tailwind CSS + Radix UI), estáticos con CDN global. |
-| Autenticación | **Firebase Auth / Identity Platform** | Identidad de usuarios. Los roles (Administrador / Trabajador) y la pertenencia a cada Servicio los gestiona el back en su base de datos. |
+| Autenticación | **Firebase Auth / Identity Platform** | Identidad de usuarios. Los roles (Superadministrador / Administrador / Trabajador) y la pertenencia a cada Servicio los gestiona el back en su base de datos. |
 | Secretos | **Secret Manager** | Credenciales de BD y demás secretos inyectados como variables de entorno en Cloud Run. |
 | Imágenes | **Artifact Registry** | Imágenes de contenedor de `back` y `solver`. |
 | Observabilidad | **Cloud Logging / Monitoring** | Logs estructurados, métricas y alertas (p. ej. tiempos del solver frente al SLA). |
@@ -53,6 +53,7 @@ sequenceDiagram
 
 - El front obtiene un ID token de Firebase y lo envía en `Authorization: Bearer`. El back lo verifica con `firebase-admin`.
 - **Aislamiento multi-tenant:** todas las tablas de datos de un Servicio llevan `service_id`; el back filtra siempre por el tenant del usuario autenticado. Como defensa adicional se evaluará Row-Level Security de PostgreSQL (ADR pendiente).
+- **Roles y servicio activo:** el back resuelve en cada petición el rol del usuario y el Servicio sobre el que opera. Administradores y trabajadores solo operan en el Servicio al que pertenecen. El superadministrador (`SuperAdmin`) no pertenece a ningún Servicio: crea Servicios y sus administradores y elige en cada momento el Servicio activo, en el que tiene los mismos permisos que su administrador. El back valida siempre ese Servicio activo y nunca mezcla datos de Servicios distintos en una misma operación (PRD §3). El mecanismo concreto para indicar el Servicio activo está *Pendiente* de definir en su cambio de OpenSpec.
 - El solver solo acepta invocaciones de la service account de Cloud Tasks; los endpoints `/internal/*` del back solo aceptan la service account del solver.
 - Cloud SQL sin IP pública; acceso desde Cloud Run por conector / VPC.
 - Ningún secreto en el repositorio ni en el estado de Terraform en claro.
