@@ -47,7 +47,7 @@ El servicio del back SHALL recibir `CORS_ALLOWED_ORIGINS` con los dominios del s
 - **THEN** existe la salida `back_url` con la URL del servicio
 
 ### Requirement: Publicación reproducible del back
-Un script de `arch/` SHALL construir la imagen del back con Docker local para `linux/amd64`, etiquetarla con la versión (por defecto el commit corto de Git), subirla al repositorio del entorno y desplegarla en el servicio, sin modificar recursos si falla algún paso previo.
+Un script de `back/` SHALL construir la imagen del back con Docker local para `linux/amd64`, etiquetarla con la versión (por defecto `<X.Y.Z>-<sha>`: la `version` de `[project]` en `back/pyproject.toml` y los 7 primeros caracteres del commit de Git), subirla al repositorio del entorno y desplegarla en el servicio, sin modificar recursos si falla algún paso previo.
 
 #### Scenario: Argumentos ausentes
 - **WHEN** se ejecuta el script sin argumentos
@@ -67,6 +67,11 @@ Un script de `arch/` SHALL construir la imagen del back con Docker local para `l
 - **GIVEN** `docker` y `gcloud` disponibles, `project_id = "turnix-dev-example"`, `region = "europe-southwest1"` y la versión `3f2c1ab`
 - **WHEN** se ejecuta el script
 - **THEN** se ejecuta `docker build --platform linux/amd64 --build-arg APP_VERSION=3f2c1ab` sobre `back/` con la etiqueta `europe-southwest1-docker.pkg.dev/turnix-dev-example/turnix-dev-images/back:3f2c1ab`, después `docker push` de esa etiqueta y después `gcloud run services update turnix-dev-back --image <etiqueta> --region europe-southwest1 --project turnix-dev-example`
+
+#### Scenario: Versión por defecto
+- **GIVEN** `back/pyproject.toml` con `version = "0.3.0"`, el commit actual `3f2c1ab9e…` y el script ejecutado sin versión
+- **WHEN** se ejecuta el script
+- **THEN** la imagen se etiqueta `back:0.3.0-3f2c1ab` y se construye con `APP_VERSION=0.3.0-3f2c1ab`
 
 #### Scenario: Circuito completo en dev
 - **GIVEN** la infraestructura aplicada por el humano y la imagen publicada con el script
