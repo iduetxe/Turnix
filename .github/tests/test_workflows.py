@@ -21,13 +21,22 @@ FRONT_CHECKS = "front-checks.yml"
 BACK_CHECKS = "back-checks.yml"
 CI = "ci.yml"
 DEPLOY = "deploy-front.yml"
-ALL_WORKFLOWS = (FRONT_CHECKS, BACK_CHECKS, CI, DEPLOY)
+DEPLOY_BACK = "deploy-back.yml"
+ALL_WORKFLOWS = (FRONT_CHECKS, BACK_CHECKS, CI, DEPLOY, DEPLOY_BACK)
 
 DEPLOY_VARS = (
     "GCP_PROJECT_ID",
     "FIREBASE_SITE_ID",
     "GCP_WORKLOAD_IDENTITY_PROVIDER",
     "GCP_DEPLOY_SERVICE_ACCOUNT",
+    "BACK_API_URL",
+)
+
+DEPLOY_BACK_VARS = (
+    "GCP_PROJECT_ID",
+    "GCP_REGION",
+    "GCP_WORKLOAD_IDENTITY_PROVIDER",
+    "GCP_BACK_DEPLOY_SERVICE_ACCOUNT",
     "BACK_API_URL",
 )
 
@@ -261,6 +270,7 @@ class CiTest(unittest.TestCase):
         self.assertRegex(text, r"pip install [^\n]*pyyaml==\d", "PyYAML con versión fijada")
         self.assertIn("python3 -m unittest discover -s .github/tests -p 'test_*.py'", text)
         self.assertIn("bash .github/tests/verify_site_test.sh", text)
+        self.assertIn("bash .github/tests/verify_back_test.sh", text)
         self.assertIn("shellcheck .github/scripts/*.sh .github/tests/*.sh", text)
 
     def test_never_deploys_or_requests_id_token(self):
@@ -385,6 +395,151 @@ class DeployFrontTest(unittest.TestCase):
         self.assertNotRegex(text, r"projects/\d+/locations", "proveedor WIF codificado")
         self.assertNotRegex(text, r"[\w-]+@[\w-]+\.iam\.gserviceaccount\.com", "SA codificada")
         self.assertNotRegex(text, r"turnix-[\w-]+", "identificador de entorno codificado")
+
+
+class DeployBackTest(unittest.TestCase):
+    """Design D1, D2, D5, D6 y D8 de back-deploy-pipeline (scripts en back/scripts/)."""
+
+    def setUp(self):
+        self.wf = load(DEPLOY_BACK)
+        self.jobs = self.wf["jobs"]
+        self.deploy = self.jobs["deploy"]
+
+    def index_of_uses(self, prefix):
+        return step_index(self.deploy, lambda s: str(s.get("uses", "")).startswith(prefix))
+
+    def index_of_run(self, fragment):
+        return step_index(self.deploy, lambda s: fragment in str(s.get("run", "")))
+
+    def test_only_push_to_main_and_manual_dispatch(self):
+        self.assertEqual(trigger_names(self.wf), {"push", "workflow_dispatch"})
+        push = triggers(self.wf)["push"]
+        self.assertEqual(push["branches"], ["main"])
+        self.assertNotIn("paths", push)
+        self.assertNotIn("tags", push)
+
+    def test_back_checks_gate_deploy(self):
+        self.assertEqual(set(self.jobs), {"checks", "deploy"})
+        self.assertEqual(self.jobs["checks"]["uses"], "./.github/workflows/back-checks.yml")
+        needs = self.deploy["needs"]
+        self.assertIn("checks", [needs] if isinstance(needs, str) else needs)
+        self.assertNotIn("if", self.deploy, "el despliegue no debe saltarse la puerta con if")
+
+    def test_independent_from_front(self):
+        text = raw(DEPLOY_BACK)
+        self.assertNotIn("deploy-front", text)
+        self.assertNotIn("front-checks", text)
+        self.assertNotIn("workflow_run", text)
+
+    def test_environment_dev_with_back_url(self):
+        env = self.deploy["environment"]
+        self.assertIsInstance(env, dict)
+        self.assertEqual(env["name"], "dev")
+        self.assertEqual(env.get("url"), "${{ vars.BACK_API_URL }}")
+
+    def test_id_token_write_only_in_deploy_job(self):
+        self.assertEqual(self.deploy["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertFalse(permissions_have_id_token(self.wf.get("permissions")))
+        for name, job in self.jobs.items():
+            if name != "deploy":
+                with self.subTest(job=name):
+                    self.assertFalse(permissions_have_id_token(job.get("permissions")))
+
+    def test_timeout(self):
+        self.assertEqual(self.deploy.get("timeout-minutes"), 20)
+
+    def test_concurrency_serialized_without_cancel_and_own_group(self):
+        concurrency = self.wf["concurrency"]
+        self.assertEqual(concurrency["group"], "deploy-back-dev")
+        self.assertIs(concurrency["cancel-in-progress"], False)
+        self.assertNotEqual(concurrency["group"], load(DEPLOY)["concurrency"]["group"])
+
+    def test_environment_identifiers_come_from_vars(self):
+        env = self.deploy.get("env", {})
+        for var in DEPLOY_BACK_VARS:
+            with self.subTest(var=var):
+                self.assertEqual(env.get(var), "${{ vars.%s }}" % var)
+
+    def test_validates_all_vars_before_authenticating(self):
+        validate_idx = step_index(
+            self.deploy, lambda s: all(v in str(s.get("run", "")) for v in DEPLOY_BACK_VARS)
+        )
+        auth_idx = self.index_of_uses("google-github-actions/auth@")
+        self.assertGreaterEqual(validate_idx, 0, "falta el paso que valida las variables")
+        self.assertGreaterEqual(auth_idx, 0, "falta google-github-actions/auth")
+        self.assertLess(validate_idx, auth_idx)
+        self.assertIn("exit 1", steps(self.deploy)[validate_idx]["run"])
+
+    def test_checkout_without_persisted_credentials(self):
+        idx = self.index_of_uses("actions/checkout@")
+        self.assertGreaterEqual(idx, 0, "falta actions/checkout")
+        self.assertIs(steps(self.deploy)[idx]["with"]["persist-credentials"], False)
+
+    def test_authenticates_with_back_deploy_service_account(self):
+        auth = steps(self.deploy)[self.index_of_uses("google-github-actions/auth@")]
+        self.assertEqual(
+            auth["with"],
+            {
+                "workload_identity_provider": "${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}",
+                "service_account": "${{ vars.GCP_BACK_DEPLOY_SERVICE_ACCOUNT }}",
+            },
+        )
+        self.assertNotIn("GCP_DEPLOY_SERVICE_ACCOUNT", raw(DEPLOY_BACK),
+                         "nunca la SA de despliegue del front")
+
+    def test_computes_version_once_and_exports_it(self):
+        idx = self.index_of_run("back/scripts/back-version.sh")
+        self.assertGreaterEqual(idx, 0, "falta el cálculo de la versión con back-version.sh")
+        run = str(steps(self.deploy)[idx]["run"])
+        self.assertIn("BACK_VERSION", run)
+        self.assertIn("$GITHUB_ENV", run)
+        self.assertEqual(run_text(self.deploy).count("back/scripts/back-version.sh"), 1)
+
+    def test_publish_scripts_live_in_back(self):
+        """Design D8: los scripts de publicación del back viven en back/scripts/."""
+        self.assertNotIn("arch/scripts/", raw(DEPLOY_BACK))
+
+    def test_setup_gcloud_and_docker_helper_before_publishing(self):
+        auth_idx = self.index_of_uses("google-github-actions/auth@")
+        setup_idx = self.index_of_uses("google-github-actions/setup-gcloud@")
+        docker_idx = self.index_of_run(
+            'gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet'
+        )
+        publish_idx = self.index_of_run("back/scripts/deploy-back.sh")
+        self.assertGreaterEqual(setup_idx, 0, "falta google-github-actions/setup-gcloud")
+        self.assertGreaterEqual(docker_idx, 0, "falta gcloud auth configure-docker de la región")
+        self.assertLess(auth_idx, setup_idx)
+        self.assertLess(setup_idx, docker_idx)
+        self.assertLess(docker_idx, publish_idx)
+
+    def test_version_then_publish_then_verify_with_same_version(self):
+        version_idx = self.index_of_run("back/scripts/back-version.sh")
+        auth_idx = self.index_of_uses("google-github-actions/auth@")
+        publish_idx = self.index_of_run(
+            'back/scripts/deploy-back.sh "$GCP_PROJECT_ID" "$GCP_REGION" "$BACK_VERSION"'
+        )
+        verify_idx = self.index_of_run(
+            'bash .github/scripts/verify-back.sh "$BACK_API_URL" "$BACK_VERSION"'
+        )
+        self.assertGreaterEqual(version_idx, 0, "falta back-version.sh")
+        self.assertGreaterEqual(publish_idx, 0, "falta deploy-back.sh con la versión calculada")
+        self.assertGreaterEqual(verify_idx, 0, "falta verify-back.sh con la versión calculada")
+        self.assertLess(version_idx, publish_idx)
+        self.assertLess(auth_idx, publish_idx)
+        self.assertLess(publish_idx, verify_idx)
+
+    def test_no_hardcoded_environment_identifiers(self):
+        text = raw(DEPLOY_BACK)
+        self.assertNotRegex(text, r"projects/\d+/locations", "proveedor WIF codificado")
+        self.assertNotRegex(text, r"[\w-]+@[\w-]+\.iam\.gserviceaccount\.com", "SA codificada")
+        self.assertNotRegex(text, r"turnix-[\w-]+", "identificador de entorno codificado")
+        self.assertNotRegex(text, r"europe-[a-z]+\d", "región codificada")
+        self.assertNotRegex(text, r"https://[\w.-]+\.run\.app", "URL del back codificada")
+
+    def test_front_deploy_workflow_untouched_by_back(self):
+        text = raw(DEPLOY)
+        self.assertNotIn("deploy-back", text)
+        self.assertNotIn("GCP_BACK_DEPLOY_SERVICE_ACCOUNT", text)
 
 
 if __name__ == "__main__":

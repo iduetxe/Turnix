@@ -27,3 +27,13 @@ output "back_image_repository" {
   description = "Prefijo de las imágenes del repositorio de dev (<region>-docker.pkg.dev/<proyecto>/turnix-dev-images)."
   value       = module.registry.repository_url
 }
+
+output "back_deploy_service_account_email" {
+  description = "Service account de despliegue del back: valor de la variable GCP_BACK_DEPLOY_SERVICE_ACCOUNT del entorno dev de GitHub."
+  value       = module.ci_identity.back_deploy_service_account_email
+}
+
+output "region" {
+  description = "Región de Google Cloud del entorno: valor de la variable GCP_REGION del entorno dev de GitHub."
+  value       = var.region
+}

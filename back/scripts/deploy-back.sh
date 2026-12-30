@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
 # Publica una versión del back en el servicio Cloud Run de dev (spec
-# api-deployment, design D9 de back-skeleton):
+# api-deployment, design D9 de back-skeleton y D2 y D8 de back-deploy-pipeline):
 #   1. docker build (linux/amd64) de back/ con APP_VERSION=<versión>
 #   2. docker push al repositorio de Artifact Registry turnix-dev-images
 #   3. gcloud run services update turnix-dev-back con esa imagen
 # Si un paso falla, los siguientes no se ejecutan (set -e).
 #
-# Uso: arch/scripts/deploy-back.sh <project_id> <region> [version]
-#   version: etiqueta de la imagen; por defecto, el commit corto de Git (HEAD).
+# Uso: back/scripts/deploy-back.sh <project_id> <region> [version]
+#   version: etiqueta de la imagen; por defecto, la que calcula back-version.sh:
+#            <version de [project] en back/pyproject.toml>-<commit de 7 caracteres>
+#            (p. ej. 0.3.0-3f2c1ab). Si no se puede calcular, no se invoca ni
+#            docker ni gcloud.
 #
 # Requisitos: docker, gcloud autenticado y
 #   gcloud auth configure-docker <region>-docker.pkg.dev
 # El script lee back/ pero no lo modifica. Solo usa builtins de bash además de
-# docker, gcloud y git.
+# docker, gcloud y git (este último, a través de back-version.sh).
+# Tests: back/tests/unit/scripts/test_deploy_back.py (herramientas falsas, sin GCP).
 set -euo pipefail
 
 usage() {
   printf 'Uso: %s <project_id> <region> [version]\n' "${0##*/}" >&2
   printf '  project_id: proyecto GCP de dev (p. ej. turnix-dev-example)\n' >&2
   printf '  region:     región del repositorio y del servicio (p. ej. europe-southwest1)\n' >&2
-  printf '  version:    etiqueta de la imagen (por defecto, git rev-parse --short HEAD)\n' >&2
+  printf '  version:    etiqueta de la imagen (por defecto, <X.Y.Z>-<sha7> de back-version.sh)\n' >&2
 }
 
 if [[ $# -lt 2 || $# -gt 3 || -z "${1:-}" || -z "${2:-}" ]]; then
@@ -53,9 +57,13 @@ if [[ -z "$version" ]]; then
     printf 'Error: no se encuentra "git" en el PATH; indica la versión como tercer argumento.\n' >&2
     exit 1
   fi
-  version="$(git -C "$repo_root" rev-parse --short HEAD)"
+  # Se invoca con el bash en curso: el PATH puede no contener bash.
+  if ! version="$("$BASH" "$script_dir/back-version.sh" "$repo_root")"; then
+    printf 'Error: no se ha podido calcular la versión del back; indica la versión como tercer argumento.\n' >&2
+    exit 1
+  fi
   if [[ ! "$version" =~ $tag_pattern ]]; then
-    printf 'Error: git devolvió una versión no válida: "%s".\n' "$version" >&2
+    printf 'Error: back-version.sh devolvió una versión no válida: "%s".\n' "$version" >&2
     exit 1
   fi
 fi

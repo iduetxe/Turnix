@@ -26,6 +26,9 @@ back/
 ├── docker-compose.yml        ← servicios `db` (desarrollo) y `db-test` (tests de integración)
 ├── .env.test                 ← variables de conexión a `db-test` (sin secretos reales)
 ├── alembic/                  ← migraciones
+├── scripts/                  ← publicación en Cloud Run (no entran en la imagen; design D8 de back-deploy-pipeline)
+│   ├── back-version.sh       ← versión publicada: <version de [project] en pyproject.toml>-<sha7>
+│   └── deploy-back.sh        ← docker build + push → gcloud run services update
 ├── src/turnix_back/
 │   ├── main.py               ← creación de la app FastAPI
 │   ├── config.py             ← settings desde variables de entorno (pydantic-settings)
@@ -41,6 +44,7 @@ back/
 │   └── exports/              ← PDF, Excel/CSV, ICS
 └── tests/
     ├── unit/                 ← dominio y servicios sin BD
+    │   └── scripts/          ← tests de scripts/ con git, docker y gcloud falsos (sin GCP)
     ├── integration/          ← API + Postgres real
     └── contract/             ← conformidad con docs/contracts/
 ```
@@ -95,6 +99,12 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy src
 docker compose up -d db-test              # necesario para los tests de integración
 uv run pytest                             # unitarios + integración + contrato
+uv run pytest tests/unit/scripts          # tests de scripts/ (herramientas falsas, sin GCP)
+shellcheck scripts/*.sh                   # lint de los scripts (local; no está en CI)
+
+# Publicación en dev (requiere credenciales y aprobación del humano)
+gcloud auth configure-docker europe-southwest1-docker.pkg.dev
+bash scripts/deploy-back.sh <project_id> europe-southwest1 [version]   # version por defecto: scripts/back-version.sh
 ```
 
 ## Tests unitarios (obligatorios)
@@ -172,3 +182,4 @@ Los tests de integración se marcan con `@pytest.mark.integration`, de modo que 
 - No desactivar la verificación de tokens "para desarrollo"; usa el emulador de Firebase Auth.
 - No ejecutar SQL crudo con interpolación de strings.
 - No añadir dependencias sin justificarlo en el `design.md` del cambio.
+- Los tests de `scripts/` ejecutan los scripts con `git`, `docker` y `gcloud` falsos en un `PATH` temporal: nunca invocan nada real contra Google Cloud. La publicación real con `scripts/deploy-back.sh` solo se ejecuta con aprobación explícita del humano (o desde el workflow `deploy-back.yml` en `main`).
