@@ -1,8 +1,8 @@
 # Módulo `ci-identity`
 
-Identidad de despliegue **sin claves** para GitHub Actions mediante Workload Identity Federation (spec `continuous-delivery`, design D4 del cambio `front-deploy-pipeline`). No contiene valores de entorno: todo llega por variables desde `envs/<entorno>`.
+Identidad de despliegue **sin claves** para GitHub Actions mediante Workload Identity Federation (spec `continuous-delivery`, design D4 del cambio `front-deploy-pipeline` y D3 de `back-deploy-pipeline`). No contiene valores de entorno: todo llega por variables desde `envs/<entorno>`.
 
-El pipeline obtiene un token OIDC de GitHub, lo intercambia en STS por credenciales federadas y suplanta la service account de despliegue del front, que publica en Firebase Hosting. No existe ninguna clave de service account.
+El pipeline obtiene un token OIDC de GitHub, lo intercambia en STS por credenciales federadas y suplanta la service account de despliegue del componente: la del front publica en Firebase Hosting y la del back publica en Cloud Run. No existe ninguna clave de service account.
 
 ## Recursos
 
@@ -13,6 +13,10 @@ El pipeline obtiene un token OIDC de GitHub, lo intercambia en STS por credencia
 | `google_service_account.front_deploy` | Service account `turnix-<entorno>-front-deploy`. |
 | `google_service_account_iam_member.workload_identity_user` | `roles/iam.workloadIdentityUser` sobre la SA para `principalSet://iam.googleapis.com/<pool>/attribute.repository_id/<github_repository_id>`. |
 | `google_project_iam_member.front_deploy` | `roles/firebasehosting.admin` y `roles/serviceusage.serviceUsageConsumer` (la Firebase CLI factura sus llamadas al proyecto) en el proyecto. Firebase Hosting no admite IAM por site, así que el alcance mínimo es el proyecto. Ningún rol primitivo. |
+| `google_service_account.back_deploy` | Service account `turnix-<entorno>-back-deploy`, distinta de la del front (mínimo privilegio por componente). |
+| `google_service_account_iam_member.back_deploy_workload_identity_user` | `roles/iam.workloadIdentityUser` sobre la SA del back para el mismo `principalSet` por `repository_id`. |
+
+La SA del back **no recibe roles de proyecto** en este módulo: sus roles son de recurso (`roles/artifactregistry.writer` sobre el repositorio de imágenes, `roles/run.developer` sobre el servicio del back y `roles/iam.serviceAccountUser` sobre la SA de ejecución del back) y los concede `envs/<entorno>`, que compone los módulos propietarios de esos recursos.
 
 Se usa el **id numérico** del repositorio y no `owner/repo`: si el nombre se libera y otra cuenta lo reutiliza, el id cambia y la federación la rechaza.
 
@@ -32,7 +36,8 @@ Estos recursos no admiten etiquetas. Las APIs `iam`, `iamcredentials` y `sts` se
 | Nombre | Descripción |
 |---|---|
 | `workload_identity_provider` | Nombre completo del proveedor (`projects/<número>/locations/global/workloadIdentityPools/turnix-<entorno>-github/providers/github`): parámetro `workload_identity_provider` de `google-github-actions/auth`. |
-| `service_account_email` | Email de la SA de despliegue del front: parámetro `service_account` de `google-github-actions/auth`. |
+| `service_account_email` | Email de la SA de despliegue del front: parámetro `service_account` de `google-github-actions/auth` en `deploy-front.yml`. |
+| `back_deploy_service_account_email` | Email de la SA de despliegue del back: parámetro `service_account` de `google-github-actions/auth` en el despliegue del back (variable `GCP_BACK_DEPLOY_SERVICE_ACCOUNT`). |
 
 ## Ejemplo de uso
 
@@ -59,6 +64,6 @@ terraform -chdir=arch/modules/ci-identity validate
 terraform -chdir=arch/modules/ci-identity test   # mock_provider, command = plan, sin credenciales
 ```
 
-- `tests/identity.tftest.hcl`: pool, proveedor, condición de repositorio y rama, SA, binding `workloadIdentityUser` y salidas.
-- `tests/roles.tftest.hcl`: la SA recibe exactamente los dos roles mínimos y ningún rol primitivo.
+- `tests/identity.tftest.hcl`: pool, proveedor, condición de repositorio y rama, SAs del front y del back, sus bindings `workloadIdentityUser` y salidas.
+- `tests/roles.tftest.hcl`: la SA del front recibe exactamente los dos roles mínimos y ningún rol primitivo; la SA del back no recibe roles de proyecto.
 - `tests/variables.tftest.hcl`: se rechazan `owner/repo` como id, entornos distintos de `dev`/`prod` y refs que no sean ramas `refs/heads/...`.

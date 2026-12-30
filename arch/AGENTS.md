@@ -8,7 +8,7 @@ Infraestructura como código (Terraform) para desplegar Turnix en Google Cloud s
 
 Cloud Run (`back`, `solver`) · Cloud SQL PostgreSQL · Cloud Tasks · Firebase Hosting · Firebase Auth / Identity Platform · Secret Manager · Artifact Registry · VPC / conectividad privada · IAM · Logging/Monitoring.
 
-Y el CI/CD con **GitHub Actions** autenticado en Google Cloud con **Workload Identity Federation** (sin claves): comprobaciones del front y del back en cada PR y despliegue del front desde `main` (spec `continuous-delivery`). El back se publica en Cloud Run con un script de `arch/` (spec `api-deployment`).
+Y el CI/CD con **GitHub Actions** autenticado en Google Cloud con **Workload Identity Federation** (sin claves): comprobaciones del front y del back en cada PR y despliegues independientes del front y del back desde `main` (spec `continuous-delivery`). El back se publica en Cloud Run con un script de `arch/` (spec `api-deployment`), a mano o desde su pipeline.
 
 ## Stack
 
@@ -26,7 +26,7 @@ arch/
 │   ├── run-service/          ← Cloud Run service genérico (usado por back y solver)
 │   ├── tasks-queue/          ← cola de Cloud Tasks
 │   ├── hosting/              ← Firebase Hosting site
-│   ├── ci-identity/          ← Workload Identity Federation de GitHub + SA de despliegue del front
+│   ├── ci-identity/          ← Workload Identity Federation de GitHub + SA de despliegue del front y del back
 │   ├── identity/             ← Firebase Auth / Identity Platform
 │   ├── secrets/              ← definición de secretos (sin valores)
 │   ├── registry/             ← Artifact Registry
@@ -35,24 +35,29 @@ arch/
 │   ├── dev/                  ← main.tf, variables.tf, terraform.tfvars, backend.tf
 │   └── prod/
 ├── scripts/
-│   ├── deploy-back.sh        ← publica el back: docker build + push → gcloud run services update
 │   ├── create-release.sh     ← releases GitFlow: rama release/X.Y.Z + PRs a main y develop; tag tras el merge
 │   └── tests/
-│       ├── deploy_back_test.sh ← test con docker, gcloud y git falsos
 │       └── create_release_test.sh ← test con remoto bare local y gh/uv falsos
 └── bootstrap/                ← bucket de estado y APIs base (se aplica una sola vez, a mano)
+
+Los scripts de publicación del back (`back-version.sh` y `deploy-back.sh`) viven en
+../back/scripts/ y son del agente de back/ (design D8 de back-deploy-pipeline), como
+front/scripts/deploy.sh en el front. arch/ y .github/ solo los invocan.
 
 .github/                      ← CI/CD (responsabilidad de arch/)
 ├── workflows/
 │   ├── front-checks.yml      ← comprobaciones del front (workflow_call): única definición
-│   ├── back-checks.yml       ← comprobaciones del back (workflow_call): ruff, mypy, pytest, contrato OpenAPI
+│   ├── back-checks.yml       ← comprobaciones del back (workflow_call): ruff, mypy, pytest, contrato OpenAPI; puerta de deploy-back.yml
 │   ├── ci.yml                ← PRs contra develop y main: jobs front, back y workflows; nunca despliega
-│   └── deploy-front.yml      ← push a main + workflow_dispatch: checks → deploy en dev (BACK_API_URL → VITE_API_BASE_URL)
+│   ├── deploy-front.yml      ← push a main + workflow_dispatch: checks → deploy en dev (BACK_API_URL → VITE_API_BASE_URL)
+│   └── deploy-back.yml       ← push a main + workflow_dispatch: back-checks → back/scripts/back-version.sh → back/scripts/deploy-back.sh → verify-back.sh
 ├── scripts/
-│   └── verify-site.sh        ← verificación tras publicar (200 + <title> con Turnix)
+│   ├── verify-site.sh        ← verificación tras publicar (200 + <title> con Turnix)
+│   └── verify-back.sh        ← verificación del back tras publicar (/health 200 + versión de /api/v1/ping)
 └── tests/
     ├── test_workflows.py     ← test estructural de los workflows (unittest + PyYAML)
-    └── verify_site_test.sh   ← test de verify-site.sh con un curl falso
+    ├── verify_site_test.sh   ← test de verify-site.sh con un curl falso
+    └── verify_back_test.sh   ← test de verify-back.sh con un curl falso
 ```
 
 ## Convenciones
@@ -118,12 +123,13 @@ tflint --init && tflint --recursive --config "$(pwd)/.tflint.hcl"
 checkov -d .                  # o: trivy config .
 shellcheck envs/dev/tests/*.sh scripts/*.sh scripts/tests/*.sh
 bash envs/dev/tests/import_test.sh   # import de Firebase y entradas de module.ci_identity y module.back en el plan
-bash scripts/tests/deploy_back_test.sh   # deploy-back.sh con docker, gcloud y git falsos
 bash scripts/tests/create_release_test.sh   # create-release.sh con remoto bare local y gh/uv falsos
 
 # Publicación del back en dev (requiere credenciales y aprobación del humano; ver README.md §4.1)
 gcloud auth configure-docker europe-southwest1-docker.pkg.dev
-bash scripts/deploy-back.sh <project_id> europe-southwest1 [version]
+bash ../back/scripts/deploy-back.sh <project_id> europe-southwest1 [version]   # version por defecto: back/scripts/back-version.sh
+# Tests de los scripts de publicación del back (pytest con git, docker y gcloud falsos; son del agente de back/)
+(cd ../back && uv run pytest tests/unit/scripts)
 
 # Releases (siempre mediante la skill create-release; ver README.md §10). Push y PRs reales:
 # solo con confirmación del humano. Nunca merge ni push --force.
@@ -137,6 +143,7 @@ Workflows de CI/CD (desde la **raíz del repositorio**; `actionlint` es un binar
 actionlint                                                  # sintaxis, expresiones y shellcheck de los run
 python3 -m unittest discover -s .github/tests -p 'test_*.py'
 bash .github/tests/verify_site_test.sh
+bash .github/tests/verify_back_test.sh
 shellcheck .github/scripts/*.sh .github/tests/*.sh
 ```
 
@@ -158,7 +165,8 @@ shellcheck .github/scripts/*.sh .github/tests/*.sh
 
 - **Prohibido `pull_request_target`**: ejecuta código de la PR (incluidos forks) con permisos y secretos del repositorio base.
 - **Prohibidas las claves o secretos de GCP en workflows** (entrada de credenciales JSON de `google-github-actions/auth`, claves de service account, `secrets.*` con credenciales de Google): la autenticación es solo por Workload Identity Federation (`google-github-actions/auth` con `workload_identity_provider` y `service_account`). Los identificadores se leen de `vars.*` del entorno de GitHub, no se codifican.
-- **`id-token: write` solo en jobs de despliegue que se ejecutan desde `main`** (hoy, `deploy` de `deploy-front.yml`), nunca a nivel de workflow ni en `ci.yml`. Aun así, la federación (`modules/ci-identity`) solo acepta el repositorio por id numérico y `refs/heads/main`.
+- **`id-token: write` solo en jobs de despliegue que se ejecutan desde `main`** (hoy, `deploy` de `deploy-front.yml` y de `deploy-back.yml`), nunca a nivel de workflow ni en `ci.yml`. Aun así, la federación (`modules/ci-identity`) solo acepta el repositorio por id numérico y `refs/heads/main`.
 - **Acciones de terceros fijadas por SHA de commit completo** con comentario de versión (`uses: owner/action@<sha> # vX.Y.Z`); herramientas descargadas con versión exacta (y checksum cuando se descarga un binario).
-- Los despliegues a un mismo entorno se serializan (`concurrency` sin `cancel-in-progress`).
+- Los despliegues de un mismo componente a un mismo entorno se serializan (`concurrency` sin `cancel-in-progress`, un grupo por componente: `deploy-front-dev`, `deploy-back-dev`).
+- Cada pipeline de despliegue usa su propia SA (`GCP_DEPLOY_SERVICE_ACCOUNT` para el front, `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` para el back); la del back solo tiene roles de recurso.
 - No se ejecuta Terraform desde CI ni se cambian por API la configuración de GitHub (entornos, variables, protección de ramas): lo hace el humano.

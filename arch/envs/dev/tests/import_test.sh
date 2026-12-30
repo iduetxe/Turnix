@@ -2,7 +2,8 @@
 # Comprueba (con mock providers, sin credenciales) que el plan de envs/dev importa
 # el proyecto Firebase existente en lugar de crearlo (design D7). `terraform test`
 # no expone la acción planificada a las aserciones, así que se valida la salida
-# -verbose de tests/import.tftest.hcl.
+# -verbose de tests/import.tftest.hcl. También comprueba ahí los recursos internos
+# de module.ci_identity y module.back y los bindings de la SA de despliegue del back.
 set -uo pipefail
 
 ENV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,9 +24,11 @@ check() {
 
 if [[ ${status} -eq 0 ]]; then printf 'PASS: terraform test termina con éxito\n'; else printf 'FAIL: terraform test termina con éxito\n'; failures=$((failures + 1)); fi
 check 'module.hosting.google_firebase_project.this will be imported' "el proyecto Firebase se importa"
-# Altas: site de hosting + identidad de despliegue (pool, proveedor, SA, binding
-# workloadIdentityUser y 2 roles de proyecto). Ningún cambio ni destrucción.
-check 'Plan: 1 to import, 11 to add, 0 to change, 0 to destroy.' "plan: 1 import, 11 altas, 0 cambios, 0 destrucciones"
+# Altas: site de hosting + identidad de despliegue del front (pool, proveedor, SA,
+# binding workloadIdentityUser y 2 roles de proyecto) + back (repositorio, SA,
+# servicio y binding público) + identidad de despliegue del back (SA, binding
+# workloadIdentityUser y 3 roles de recurso). Ningún cambio ni destrucción.
+check 'Plan: 1 to import, 16 to add, 0 to change, 0 to destroy.' "plan: 1 import, 16 altas, 0 cambios, 0 destrucciones"
 if [[ "${output}" == *'google_firebase_project.this will be created'* ]]; then
   printf 'FAIL: el proyecto Firebase no se crea\n'
   failures=$((failures + 1))
@@ -47,6 +50,9 @@ check_flat() {
 }
 check_flat 'workload_identity_pool_id = "turnix-dev-github"' "ci_identity: pool turnix-dev-github (environment = dev)"
 check_flat 'account_id = "turnix-dev-front-deploy"' "ci_identity: SA turnix-dev-front-deploy"
+check 'module.ci_identity.google_service_account.back_deploy will be created' "ci_identity: SA de despliegue del back"
+check_flat 'account_id = "turnix-dev-back-deploy"' "ci_identity: SA turnix-dev-back-deploy"
+check 'module.ci_identity.google_service_account_iam_member.back_deploy_workload_identity_user will be created' "ci_identity: binding workloadIdentityUser de la SA del back"
 check_flat 'attribute_condition = "assertion.repository_id == \"123456789\" && assertion.ref == \"refs/heads/main\""' "ci_identity: repository_id de la variable y ref refs/heads/main"
 
 # Spec api-deployment (design D8 de back-skeleton): back en Cloud Run.
@@ -74,6 +80,16 @@ check_flat 'deletion_protection = false' "back: sin protección de borrado en de
 check 'module.back.google_cloud_run_v2_service_iam_member.public[0] will be created' "back: binding público"
 check_flat 'member = "allUsers"' "back: allUsers"
 check_flat 'role = "roles/run.invoker"' "back: roles/run.invoker"
+
+# Spec continuous-delivery (design D3 de back-deploy-pipeline): roles de recurso de
+# la SA de despliegue del back.
+check 'google_artifact_registry_repository_iam_member.back_deploy_writer will be created' "back_deploy: binding sobre el repositorio de imágenes"
+check_flat 'role = "roles/artifactregistry.writer"' "back_deploy: roles/artifactregistry.writer"
+check 'google_cloud_run_v2_service_iam_member.back_deploy_developer will be created' "back_deploy: binding sobre el servicio del back"
+check_flat 'role = "roles/run.developer"' "back_deploy: roles/run.developer"
+check 'google_service_account_iam_member.back_deploy_act_as will be created' "back_deploy: binding sobre la SA de ejecución del back"
+check_flat 'role = "roles/iam.serviceAccountUser"' "back_deploy: roles/iam.serviceAccountUser"
+
 if [[ "${output}" == *'roles/owner'* || "${output}" == *'roles/editor'* ]]; then
   printf 'FAIL: ningún rol primitivo (owner/editor)\n'
   failures=$((failures + 1))

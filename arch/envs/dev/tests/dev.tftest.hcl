@@ -9,6 +9,11 @@
 # back_image_repository. La configuración interna del servicio (CORS, sonda,
 # escalado, ingress, allUsers, ausencia de roles primitivos) se comprueba en la
 # salida -verbose del plan con tests/import_test.sh.
+# Spec continuous-delivery, requisito "Permisos mínimos de la service account de
+# despliegue del back" (design D3 de back-deploy-pipeline): dev concede a
+# turnix-dev-back-deploy solo roles de recurso sobre el repositorio de imágenes, el
+# servicio del back y su SA de ejecución, y expone back_deploy_service_account_email
+# y region para las variables del entorno dev de GitHub.
 mock_provider "google" {
   # name y email son computados: se fijan en plan para comprobar las salidas.
   override_during = plan
@@ -47,6 +52,17 @@ override_resource {
   values = {
     name  = "projects/turnix-dev-example/serviceAccounts/turnix-dev-back@turnix-dev-example.iam.gserviceaccount.com"
     email = "turnix-dev-back@turnix-dev-example.iam.gserviceaccount.com"
+  }
+}
+
+# La SA de despliegue del back también comparte tipo: se fija su email para
+# distinguir sus bindings de los de la SA del front.
+override_resource {
+  target          = module.ci_identity.google_service_account.back_deploy
+  override_during = plan
+  values = {
+    name  = "projects/turnix-dev-example/serviceAccounts/turnix-dev-back-deploy@turnix-dev-example.iam.gserviceaccount.com"
+    email = "turnix-dev-back-deploy@turnix-dev-example.iam.gserviceaccount.com"
   }
 }
 mock_provider "google-beta" {}
@@ -135,6 +151,71 @@ run "dev_deploys_back_on_cloud_run" {
   assert {
     condition     = output.site_id == "turnix-dev-web" && output.deploy_service_account_email == "turnix-dev-front-deploy@turnix-dev-example.iam.gserviceaccount.com"
     error_message = "Añadir el back no debe alterar el hosting ni la identidad de despliegue del front."
+  }
+}
+
+run "dev_grants_back_deploy_resource_roles" {
+  command = plan
+
+  variables {
+    project_id = "turnix-dev-example"
+  }
+
+  assert {
+    condition = (
+      google_artifact_registry_repository_iam_member.back_deploy_writer.repository == "turnix-dev-images" &&
+      google_artifact_registry_repository_iam_member.back_deploy_writer.location == "europe-southwest1" &&
+      google_artifact_registry_repository_iam_member.back_deploy_writer.project == "turnix-dev-example" &&
+      google_artifact_registry_repository_iam_member.back_deploy_writer.role == "roles/artifactregistry.writer" &&
+      google_artifact_registry_repository_iam_member.back_deploy_writer.member == "serviceAccount:turnix-dev-back-deploy@turnix-dev-example.iam.gserviceaccount.com"
+    )
+    error_message = "turnix-dev-back-deploy debe recibir roles/artifactregistry.writer sobre el repositorio turnix-dev-images."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service_iam_member.back_deploy_developer.name == "turnix-dev-back" &&
+      google_cloud_run_v2_service_iam_member.back_deploy_developer.location == "europe-southwest1" &&
+      google_cloud_run_v2_service_iam_member.back_deploy_developer.project == "turnix-dev-example" &&
+      google_cloud_run_v2_service_iam_member.back_deploy_developer.role == "roles/run.developer" &&
+      google_cloud_run_v2_service_iam_member.back_deploy_developer.member == "serviceAccount:turnix-dev-back-deploy@turnix-dev-example.iam.gserviceaccount.com"
+    )
+    error_message = "turnix-dev-back-deploy debe recibir roles/run.developer sobre el servicio turnix-dev-back."
+  }
+
+  assert {
+    condition = (
+      google_service_account_iam_member.back_deploy_act_as.service_account_id == "projects/turnix-dev-example/serviceAccounts/turnix-dev-back@turnix-dev-example.iam.gserviceaccount.com" &&
+      google_service_account_iam_member.back_deploy_act_as.role == "roles/iam.serviceAccountUser" &&
+      google_service_account_iam_member.back_deploy_act_as.member == "serviceAccount:turnix-dev-back-deploy@turnix-dev-example.iam.gserviceaccount.com"
+    )
+    error_message = "turnix-dev-back-deploy debe recibir roles/iam.serviceAccountUser sobre la SA de ejecución turnix-dev-back."
+  }
+
+  assert {
+    condition = alltrue([
+      for m in [
+        google_artifact_registry_repository_iam_member.back_deploy_writer.member,
+        google_cloud_run_v2_service_iam_member.back_deploy_developer.member,
+        google_service_account_iam_member.back_deploy_act_as.member,
+      ] : !strcontains(m, "turnix-dev-front-deploy")
+    ])
+    error_message = "La SA del front (turnix-dev-front-deploy) no debe recibir roles sobre Artifact Registry, Cloud Run ni la SA turnix-dev-back."
+  }
+
+  assert {
+    condition     = output.back_deploy_service_account_email == "turnix-dev-back-deploy@turnix-dev-example.iam.gserviceaccount.com"
+    error_message = "La salida back_deploy_service_account_email debe exponer la SA de despliegue del back (variable GCP_BACK_DEPLOY_SERVICE_ACCOUNT)."
+  }
+
+  assert {
+    condition     = output.region == "europe-southwest1"
+    error_message = "La salida region debe exponer la región del entorno (variable GCP_REGION)."
+  }
+
+  assert {
+    condition     = output.deploy_service_account_email == "turnix-dev-front-deploy@turnix-dev-example.iam.gserviceaccount.com"
+    error_message = "Añadir la SA del back no debe alterar la salida de la SA del front."
   }
 }
 

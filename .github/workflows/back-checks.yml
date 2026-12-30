@@ -1,6 +1,7 @@
-# Comprobaciones del back: única definición, reutilizada por ci.yml (PRs) y, en
-# el futuro, por la puerta del despliegue del back. Nunca publica ni pide
-# credenciales de Google Cloud. Design D13 de back-skeleton.
+# Comprobaciones del back: única definición, reutilizada por ci.yml (PRs) y como
+# puerta del despliegue continuo del back desde main (job checks del workflow
+# de publicación del back, design D1 del pipeline de despliegue del back). Nunca
+# publica ni pide credenciales de Google Cloud. Design D13 de back-skeleton.
 name: back-checks
 
 on:
