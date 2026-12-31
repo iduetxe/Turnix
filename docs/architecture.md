@@ -122,3 +122,54 @@ flowchart LR
 ```
 
 Configuración, primer despliegue y vuelta atrás: [guía de despliegue en `dev`](guides/deploy-dev.md) ([§11](guides/deploy-dev.md#11-despliegue-continuo)).
+
+## 8. Arquitectura del front
+
+Decisión documentada en [ADR 0004](adr/0004-arquitectura-front.md); reglas de trabajo, estructura real y comandos en [`front/AGENTS.md`](../front/AGENTS.md). Es la organización interna de la SPA de la capa *Frontend web* de §2, que consume la API del back a través de un cliente **generado** desde [`docs/contracts/openapi.yaml`](contracts/openapi.yaml) (`pnpm generate:api`).
+
+El código de `front/src/` se organiza solo en estas capas, más `main.tsx` (arranque):
+
+- `app/`: router, providers, layout y páginas transversales (p. ej. la página «no encontrada»).
+- `api/`: cliente generado, `client.ts` y hooks de TanStack Query por operación.
+- `auth/`: reservada para Firebase Auth, la sesión y las guardas de ruta. *Pendiente* (#28).
+- `features/<nombre>/`: una carpeta por funcionalidad.
+- `components/`: UI reutilizable sin dominio ni datos.
+- `i18n/`: textos visibles (`es.json`) y su inicialización.
+- `lib/`: utilidades puras (configuración, fechas, formato).
+- `test/`: `renderWithProviders`, servidor MSW y handlers; solo la importan los tests.
+
+Dependencias permitidas entre capas (una flecha indica «puede importar de»; cada capa puede importar también de sí misma, y una `feature` solo de la suya, nunca de otra):
+
+```mermaid
+flowchart TD
+    MAIN["main.tsx"] --> APP["app/"]
+    MAIN --> I18N["i18n/"]
+    APP --> FEAT["features/(nombre)/"]
+    APP --> AUTH["auth/ (Pendiente, #28)"]
+    APP --> API["api/"]
+    APP --> COMP["components/"]
+    APP --> I18N
+    APP --> LIB["lib/"]
+    FEAT --> AUTH
+    FEAT --> API
+    FEAT --> COMP
+    FEAT --> I18N
+    FEAT --> LIB
+    AUTH --> API
+    AUTH --> I18N
+    AUTH --> LIB
+    COMP --> I18N
+    COMP --> LIB
+    API --> LIB
+    TESTS["tests *.test.ts(x)"] -.-> TEST["test/"]
+```
+
+Las reglas no negociables (fronteras entre capas, ficheros fuera de capa, textos solo desde i18n, construcciones prohibidas como `localStorage`, `console`, `dangerouslySetInnerHTML` o `export default`, cliente generado al día, cobertura mínima del 80 % y JavaScript inicial ≤ 250 kB gzip) se validan automáticamente en tres momentos:
+
+| Momento | Mecanismo | Qué ejecuta |
+|---|---|---|
+| **Edición** (agentes de Claude Code) | Hook `PostToolUse` en `.claude/settings.json` → `.claude/hooks/front-lint.sh` | ESLint sobre cada fichero `.ts`/`.tsx` de `front/` editado; los errores vuelven al agente como bloqueo. |
+| **Commit** | `.githooks/pre-commit`, cuando el commit toca `front/` | `pnpm lint` y `pnpm typecheck` del front; rechaza el commit si fallan o si no hay `pnpm`. |
+| **Pull Request** | `front-checks.yml` (reutilizado por `ci.yml` y `deploy-front.yml`, §7) | `pnpm lint`, `typecheck`, `test` (con cobertura), `build` (con presupuesto de bundle) y `test:e2e`. Las validaciones cuelgan de estos comandos, así que los workflows no cambian. |
+
+Un cambio de `docs/contracts/openapi.yaml` deja el cliente generado desactualizado y hace fallar `pnpm lint` del front hasta que una tarea de `front` ejecute `pnpm generate:api` (ver [ADR 0004](adr/0004-arquitectura-front.md)).
