@@ -1,5 +1,7 @@
 import { Route, Routes } from 'react-router';
 import { HomePage } from '@/features/home/HomePage';
+import { UiCatalogPage } from '@/features/ui-catalog/UiCatalogPage';
+import { isUiCatalogEnabled } from '@/lib/config';
 import { App } from './App';
 import { NotFoundPage } from './NotFoundPage';
 
@@ -9,6 +11,7 @@ export function AppRoutes() {
     <Routes>
       <Route element={<App />}>
         <Route index element={<HomePage />} />
+        {isUiCatalogEnabled() ? <Route path="catalogo-ui" element={<UiCatalogPage />} /> : null}
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

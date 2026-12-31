@@ -15,6 +15,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
+    // Vitest vacía el CSS importado; src/app/theme.test.ts necesita el texto real de los tokens.
+    css: { include: [/\/src\/index\.css\?raw$/] },
     include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts', 'tests/lint/**/*.test.ts'],
     coverage: {
       provider: 'v8',

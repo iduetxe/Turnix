@@ -20,7 +20,7 @@ export function ApiStatus() {
   }
 
   return (
-    <p role="status" className="text-sm text-slate-800">
+    <p role="status" className="text-sm text-abyss">
       {message}
     </p>
   );

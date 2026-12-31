@@ -70,6 +70,58 @@ for (const viewport of VIEWPORTS) {
       await expect(page.getByRole('heading', { level: 1, name: 'Turnix' })).toBeVisible();
     });
 
+    test('muestra la cabecera con el enlace «Turnix» centrado', async ({ page }) => {
+      await page.goto('/');
+
+      const link = page.getByRole('banner').getByRole('link', { name: 'Turnix', exact: true });
+      await expect(link).toBeVisible();
+      const box = await link.boundingBox();
+      expect(box).not.toBeNull();
+      const linkCenter = (box?.x ?? 0) + (box?.width ?? 0) / 2;
+      expect(Math.abs(linkCenter - viewport.width / 2)).toBeLessThanOrEqual(2);
+    });
+
+    test('mantiene la cabecera arriba al desplazarse por una página más alta que la ventana', async ({
+      page,
+    }) => {
+      await page.goto('/catalogo-ui');
+      const heading = page.getByRole('heading', { level: 1 });
+      await expect(heading).toBeVisible();
+      const pageBox = await page.locator('body').boundingBox();
+      expect(pageBox?.height ?? 0).toBeGreaterThan(viewport.height);
+      const headingTopBefore = (await heading.boundingBox())?.y ?? 0;
+
+      await page.mouse.wheel(0, 600);
+
+      await expect
+        .poll(async () => (await heading.boundingBox())?.y ?? 0)
+        .toBeLessThan(headingTopBefore);
+      const bannerBox = await page.getByRole('banner').boundingBox();
+      expect(bannerBox?.y).toBe(0);
+      await expect(page.getByRole('banner')).toBeInViewport();
+    });
+
+    test('tiene exactamente un main en la portada y en «Página no encontrada»', async ({
+      page,
+    }) => {
+      await page.goto('/');
+      await expect(page.getByRole('main')).toHaveCount(1);
+      await expect(page.getByRole('banner')).toHaveCount(1);
+
+      await page.goto('/cualquier/ruta');
+      await expect(page.getByRole('main')).toHaveCount(1);
+      await expect(page.getByRole('banner')).toHaveCount(1);
+    });
+
+    test('declara el favicon /favicon.svg y se sirve como image/svg+xml', async ({ page }) => {
+      await page.goto('/');
+
+      await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/favicon.svg');
+      const response = await page.request.get('/favicon.svg');
+      expect(response.status()).toBe(200);
+      expect(response.headers()['content-type']).toContain('image/svg+xml');
+    });
+
     test('no tiene violaciones de accesibilidad detectables por axe', async ({ page }) => {
       await page.goto('/');
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();

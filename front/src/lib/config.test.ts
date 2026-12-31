@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getApiBaseUrl, getAppEnv } from './config';
+import { getApiBaseUrl, getAppEnv, isUiCatalogEnabled } from './config';
 
 describe('getAppEnv', () => {
   afterEach(() => {
@@ -52,5 +52,29 @@ describe('getApiBaseUrl', () => {
     vi.stubEnv('VITE_API_BASE_URL', 'http://localhost:8000/');
 
     expect(getApiBaseUrl()).toBe('http://localhost:8000');
+  });
+});
+
+describe('isUiCatalogEnabled', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('devuelve false cuando VITE_APP_ENV es prod', () => {
+    vi.stubEnv('VITE_APP_ENV', 'prod');
+
+    expect(isUiCatalogEnabled()).toBe(false);
+  });
+
+  it.each(['dev', 'e2e'])('devuelve true cuando VITE_APP_ENV es %s', (env) => {
+    vi.stubEnv('VITE_APP_ENV', env);
+
+    expect(isUiCatalogEnabled()).toBe(true);
+  });
+
+  it('devuelve true cuando VITE_APP_ENV no está definida', () => {
+    vi.stubEnv('VITE_APP_ENV', undefined);
+
+    expect(isUiCatalogEnabled()).toBe(true);
   });
 });
