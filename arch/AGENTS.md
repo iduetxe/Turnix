@@ -37,8 +37,10 @@ arch/
 │   └── prod/
 ├── scripts/
 │   ├── create-release.sh     ← releases GitFlow: rama release/X.Y.Z + PRs a main y develop; tag tras el merge
+│   ├── dev-local.sh          ← arranque local: Postgres (Docker), migraciones, emulador de Auth, superadmin, back y front
 │   └── tests/
-│       └── create_release_test.sh ← test con remoto bare local y gh/uv falsos
+│       ├── create_release_test.sh ← test con remoto bare local y gh/uv falsos
+│       └── dev_local_test.sh ← test con docker, uv, pnpm, firebase, curl y ss falsos
 └── bootstrap/                ← bucket de estado y APIs base (se aplica una sola vez, a mano)
 
 Los scripts de publicación del back (`back-version.sh` y `deploy-back.sh`) viven en
@@ -138,12 +140,16 @@ checkov -d .                  # o: trivy config .
 shellcheck envs/dev/tests/*.sh scripts/*.sh scripts/tests/*.sh
 bash envs/dev/tests/import_test.sh   # import de Firebase y entradas internas de los módulos (ci_identity, back, network, database, identity, back_admin) en el plan
 bash scripts/tests/create_release_test.sh   # create-release.sh con remoto bare local y gh/uv falsos
+bash scripts/tests/dev_local_test.sh        # dev-local.sh con docker, uv, pnpm, firebase, curl y ss falsos
 
 # Publicación del back en dev (requiere credenciales y aprobación del humano; ver README.md §4.1)
 gcloud auth configure-docker europe-southwest1-docker.pkg.dev
 bash ../back/scripts/deploy-back.sh <project_id> europe-southwest1 [version]   # version por defecto: back/scripts/back-version.sh
 # Tests de los scripts de publicación del back (pytest con git, docker y gcloud falsos; son del agente de back/)
 (cd ../back && uv run pytest tests/unit/scripts)
+
+# Arranque local de todo Turnix (sin recursos reales; ver README.md §11 y docs/guides/local-dev.md)
+bash scripts/dev-local.sh [--reset]
 
 # Releases (siempre mediante la skill create-release; ver README.md §10). Push y PRs reales:
 # solo con confirmación del humano. Nunca merge ni push --force.

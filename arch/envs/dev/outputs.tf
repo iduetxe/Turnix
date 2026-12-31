@@ -8,6 +8,17 @@ output "default_url" {
   value       = module.hosting.default_url
 }
 
+output "firebase_api_key" {
+  description = "API key web de la app web de Firebase del front: valor de la variable FIREBASE_API_KEY del entorno dev de GitHub (terraform output -raw firebase_api_key). Es pública (va en el bundle); sensitive solo para no imprimirla en planes ni registros."
+  value       = module.hosting.firebase_api_key
+  sensitive   = true
+}
+
+output "firebase_auth_domain" {
+  description = "authDomain de Firebase Auth de la app web del front: valor de la variable FIREBASE_AUTH_DOMAIN del entorno dev de GitHub."
+  value       = module.hosting.firebase_auth_domain
+}
+
 output "workload_identity_provider" {
   description = "Proveedor de Workload Identity para GitHub Actions: valor de la variable GCP_WORKLOAD_IDENTITY_PROVIDER del entorno dev de GitHub."
   value       = module.ci_identity.workload_identity_provider

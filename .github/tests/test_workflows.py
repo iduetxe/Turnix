@@ -30,6 +30,9 @@ DEPLOY_VARS = (
     "GCP_WORKLOAD_IDENTITY_PROVIDER",
     "GCP_DEPLOY_SERVICE_ACCOUNT",
     "BACK_API_URL",
+    # Configuración web de Firebase Auth (design D11 de front-auth).
+    "FIREBASE_API_KEY",
+    "FIREBASE_AUTH_DOMAIN",
 )
 
 DEPLOY_BACK_VARS = (
@@ -413,6 +416,42 @@ class DeployFrontTest(unittest.TestCase):
             steps(self.deploy)[idx].get("env", {}).get("VITE_API_BASE_URL"),
             "${{ vars.BACK_API_URL }}",
         )
+
+    def test_validates_firebase_auth_vars_before_authenticating(self):
+        """Design D11 de front-auth: sin FIREBASE_API_KEY o FIREBASE_AUTH_DOMAIN el
+        job falla antes de autenticarse."""
+        auth_idx = step_index(
+            self.deploy,
+            lambda s: str(s.get("uses", "")).startswith("google-github-actions/auth@"),
+        )
+        for var in ("FIREBASE_API_KEY", "FIREBASE_AUTH_DOMAIN"):
+            with self.subTest(var=var):
+                self.assertEqual(self.deploy.get("env", {}).get(var), "${{ vars.%s }}" % var)
+                validate_idx = step_index(
+                    self.deploy,
+                    lambda s, v=var: "exit 1" in str(s.get("run", ""))
+                    and re.search(r"\b%s\b" % v, str(s.get("run", ""))),
+                )
+                self.assertGreaterEqual(validate_idx, 0, "falta validar %s" % var)
+                self.assertLess(validate_idx, auth_idx)
+
+    def test_publish_step_passes_firebase_auth_config(self):
+        """Design D11 de front-auth: la configuración web de Firebase llega al build."""
+        idx = step_index(
+            self.deploy,
+            lambda s: 'front/scripts/deploy.sh "$GCP_PROJECT_ID" "$FIREBASE_SITE_ID" dev'
+            in str(s.get("run", "")),
+        )
+        self.assertGreaterEqual(idx, 0, "falta la publicación con front/scripts/deploy.sh")
+        env = steps(self.deploy)[idx].get("env", {})
+        expected = {
+            "VITE_FIREBASE_API_KEY": "${{ vars.FIREBASE_API_KEY }}",
+            "VITE_FIREBASE_AUTH_DOMAIN": "${{ vars.FIREBASE_AUTH_DOMAIN }}",
+            "VITE_FIREBASE_PROJECT_ID": "${{ vars.GCP_PROJECT_ID }}",
+        }
+        for name, value in expected.items():
+            with self.subTest(var=name):
+                self.assertEqual(env.get(name), value)
 
     def test_no_hardcoded_environment_identifiers(self):
         text = raw(DEPLOY)
