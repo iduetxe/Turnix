@@ -205,6 +205,7 @@ class BackChecksTest(unittest.TestCase):
             "uv run ruff check .",
             "uv run ruff format --check .",
             "uv run mypy src",
+            "uv run lint-imports",
             "uv run pytest",
             "uv run python -m turnix_back.openapi_export --check",
         ]
@@ -214,6 +215,16 @@ class BackChecksTest(unittest.TestCase):
             self.assertIn(command, runs, f"falta el paso '{command}'")
             positions.append(runs.index(command))
         self.assertEqual(positions, sorted(positions), "los pasos no están en el orden esperado")
+
+    def test_architecture_step_between_mypy_and_pytest(self):
+        """Design D10 de back-auth-users: import-linter tras mypy y antes de pytest."""
+        idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == "uv run lint-imports")
+        self.assertGreaterEqual(idx, 0, "falta el paso 'uv run lint-imports'")
+        self.assertEqual(steps(self.job)[idx].get("name"), "Arquitectura (import-linter)")
+        mypy_idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == "uv run mypy src")
+        pytest_idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == "uv run pytest")
+        self.assertLess(mypy_idx, idx)
+        self.assertLess(idx, pytest_idx)
 
     def test_checkout_without_persisted_credentials(self):
         idx = step_index(self.job, lambda s: str(s.get("uses", "")).startswith("actions/checkout@"))

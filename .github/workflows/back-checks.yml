@@ -43,6 +43,9 @@ jobs:
       - name: Tipos (mypy --strict)
         run: uv run mypy src
 
+      - name: Arquitectura (import-linter)
+        run: uv run lint-imports
+
       - name: Tests (unitarios, integración y contrato)
         run: uv run pytest
 
