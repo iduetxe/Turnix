@@ -1,0 +1,169 @@
+"""Persistence base (design D5): engine, sessions, declarative Base and mixins.
+
+Synchronous SQLAlchemy 2 with the `pg8000` driver everywhere. In Cloud Run the
+engine connects through the Cloud SQL Python Connector (private IP, IAM auth, no
+password); locally and in tests through `DATABASE_URL`.
+
+The engine is created lazily on first use, so the app (and anything that does not
+touch the database, such as `/health` or `openapi_export`) runs without database
+variables.
+"""
+
+import threading
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Protocol
+
+from google.cloud.sql.connector import Connector, IPTypes
+from sqlalchemy import DateTime, Engine, create_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+
+from turnix_back.core.config import Settings
+
+PG8000_DRIVER = "pg8000"
+CONNECTOR_URL = "postgresql+pg8000://"
+
+
+class DatabaseConfigurationError(RuntimeError):
+    """The database settings are missing or incomplete."""
+
+
+class SqlConnector(Protocol):
+    """What the engine needs from the Cloud SQL Python Connector."""
+
+    # `Any`: the connector returns a raw DBAPI connection (untyped boundary).
+    def connect(self, instance_connection_string: str, driver: str, **kwargs: Any) -> Any: ...
+
+    def close(self) -> None: ...
+
+
+ConnectorFactory = Callable[..., SqlConnector]
+
+
+def _connector_engine(
+    settings: Settings, connector_factory: ConnectorFactory
+) -> tuple[Engine, SqlConnector]:
+    instance = settings.db_instance_connection_name
+    assert instance is not None
+    missing = [
+        name
+        for name, value in (("DB_USER", settings.db_user), ("DB_NAME", settings.db_name))
+        if not value
+    ]
+    if missing:
+        raise DatabaseConfigurationError(
+            f"DB_INSTANCE_CONNECTION_NAME is set but {', '.join(missing)} is missing."
+        )
+    # Lazy refresh: recommended for Cloud Run, where the CPU may be throttled when idle.
+    connector = connector_factory(
+        ip_type=IPTypes.PRIVATE, enable_iam_auth=True, refresh_strategy="lazy"
+    )
+
+    def connect() -> Any:
+        return connector.connect(
+            instance, PG8000_DRIVER, user=settings.db_user, db=settings.db_name
+        )
+
+    return create_engine(CONNECTOR_URL, creator=connect, pool_pre_ping=True), connector
+
+
+def _create_engine(
+    settings: Settings, connector_factory: ConnectorFactory
+) -> tuple[Engine, SqlConnector | None]:
+    if settings.db_instance_connection_name:
+        return _connector_engine(settings, connector_factory)
+    if settings.database_url:
+        return create_engine(settings.database_url, pool_pre_ping=True), None
+    raise DatabaseConfigurationError(
+        "Database not configured: set DB_INSTANCE_CONNECTION_NAME (with DB_USER and "
+        "DB_NAME) for Cloud SQL, or DATABASE_URL (postgresql+pg8000://...) for local use."
+    )
+
+
+def build_engine(settings: Settings, *, connector_factory: ConnectorFactory = Connector) -> Engine:
+    """Engine for the configured database (connector if an instance is set, else URL)."""
+    return _create_engine(settings, connector_factory)[0]
+
+
+@dataclass
+class _State:
+    engine: Engine
+    session_factory: sessionmaker[Session]
+    connector: SqlConnector | None
+
+
+_state: _State | None = None
+_lock = threading.Lock()
+
+
+def _get_state() -> _State:
+    global _state
+    with _lock:
+        if _state is None:
+            engine, connector = _create_engine(Settings(), Connector)
+            _state = _State(engine, sessionmaker(engine, expire_on_commit=False), connector)
+        return _state
+
+
+def get_engine() -> Engine:
+    """Process-wide engine, created from the environment on first use."""
+    return _get_state().engine
+
+
+def dispose_engine() -> None:
+    """Close the pool (and connector) so the next use rebuilds the engine."""
+    global _state
+    with _lock:
+        if _state is not None:
+            _state.engine.dispose()
+            if _state.connector is not None:
+                _state.connector.close()
+            _state = None
+
+
+def get_session() -> Iterator[Session]:
+    """FastAPI dependency: one session per request. The `service` commits."""
+    with _get_state().session_factory() as session:
+        yield session
+
+
+@contextmanager
+def session_scope() -> Iterator[Session]:
+    """Session for the CLI, with the same composition as the API. The `service` commits."""
+    session = _get_state().session_factory()
+    try:
+        yield session
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def utc_now() -> datetime:
+    """Current time, timezone-aware in UTC."""
+    return datetime.now(UTC)
+
+
+class Base(DeclarativeBase):
+    """Declarative base of every module's `_models`."""
+
+
+class UUIDPrimaryKeyMixin:
+    """`id uuid` primary key generated by the application (`uuid4`)."""
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+
+
+class TimestampMixin:
+    """`created_at` / `updated_at` as `timestamptz NOT NULL`, in UTC."""
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )

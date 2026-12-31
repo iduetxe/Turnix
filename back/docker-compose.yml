@@ -1,0 +1,41 @@
+# Local PostgreSQL for the back (same major version as Cloud SQL: POSTGRES_17 in arch/).
+# Local throwaway credentials only; never real ones.
+#   docker compose up -d db        → development database (localhost:5432)
+#   docker compose up -d db-test   → integration tests database (localhost:5433, tmpfs)
+name: turnix-back
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: turnix
+      POSTGRES_PASSWORD: turnix
+      POSTGRES_DB: turnix
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U turnix -d turnix"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  db-test:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: turnix
+      POSTGRES_PASSWORD: turnix
+      POSTGRES_DB: turnix_test
+    ports:
+      - "5433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U turnix -d turnix_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  db-data:

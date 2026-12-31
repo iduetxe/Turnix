@@ -23,7 +23,7 @@ def test_render_openapi_declares_version_and_paths() -> None:
 
     assert document["openapi"] == "3.1.0"
     assert document["info"]["title"] == "Turnix API"
-    assert document["info"]["version"] == API_CONTRACT_VERSION == "0.1.0"
+    assert document["info"]["version"] == API_CONTRACT_VERSION == "0.2.0"
     assert {"/health", "/api/v1/ping"} <= set(document["paths"])
     assert document["paths"]["/health"]["get"]["operationId"] == "getHealth"
     assert document["paths"]["/api/v1/ping"]["get"]["operationId"] == "getPing"
