@@ -58,8 +58,8 @@ Comandos de test (desde `front/`):
 
 ## 2. Verificación integral (orquestador)
 
-- [ ] 2.1 Desde `front/`: `pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm test:e2e` en verde (cobertura ≥ 80 %, JS inicial ≤ 250 kB gzip); `git diff --stat` solo muestra ficheros de `front/` y de este cambio; `openspec validate ui-base-components --strict` en verde.
-- [ ] 2.2 Revisión visual con el humano de `/catalogo-ui` y la portada a 375 y 1280 px (`pnpm dev`), comparando con la guía.
+- [x] 2.1 Desde `front/`: `pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm test:e2e` en verde (cobertura ≥ 80 %, JS inicial ≤ 250 kB gzip); `git diff --stat` solo muestra ficheros de `front/` y de este cambio; `openspec validate ui-base-components --strict` en verde. — verificado: lint, typecheck, test (163), build (88,8 kB), test:e2e (26/26) y validate --strict en verde (PR #38)
+- [x] 2.2 Revisión visual con el humano de `/catalogo-ui` y la portada a 375 y 1280 px (`pnpm dev`), comparando con la guía. — revisado y aprobado por el humano; PR #38 mergeada
 
 ## Workflow follow-up
 
