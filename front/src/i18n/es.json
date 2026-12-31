@@ -8,5 +8,10 @@
     "loading": "Comprobando conexión con el API…",
     "ok": "API: pong (versión {{version}})",
     "error": "No se pudo conectar con el API"
+  },
+  "notFound": {
+    "title": "Página no encontrada",
+    "description": "La dirección que has abierto no existe.",
+    "backHome": "Volver al inicio"
   }
 }

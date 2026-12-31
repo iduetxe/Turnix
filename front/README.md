@@ -1,8 +1,26 @@
 # Turnix — front
 
-Aplicación web de Turnix (SPA) servida desde Firebase Hosting. Por ahora es un esqueleto mínimo: una página inicial con el nombre `Turnix`, el entorno en el que se ejecuta y el estado de la conexión con el API del back (`GET /api/v1/ping`). Reglas de trabajo y stack completo en [`AGENTS.md`](AGENTS.md).
+Aplicación web de Turnix (SPA) servida desde Firebase Hosting. Por ahora es la base técnica: una página inicial con el nombre `Turnix`, el entorno en el que se ejecuta y el estado de la conexión con el API del back (`GET /api/v1/ping`), y una página «Página no encontrada» para cualquier otra ruta. Reglas de trabajo, capas, reglas no negociables y cómo se valida cada una en [`AGENTS.md`](AGENTS.md); la decisión de arquitectura en el [ADR 0004](../docs/adr/0004-arquitectura-front.md).
 
-Stack actual: React 18 + TypeScript (strict) + Vite, Tailwind CSS, react-i18next (español por defecto), Vitest + Testing Library, Playwright + axe.
+Stack actual: React 18 + TypeScript (strict) + Vite, React Router, TanStack Query, cliente de API generado desde el contrato (`openapi-typescript` + `openapi-fetch`), Tailwind CSS, react-i18next (español por defecto), ESLint + Prettier, Vitest + Testing Library + MSW, Playwright + axe.
+
+## Estructura
+
+```
+src/
+├── main.tsx        ← arranque
+├── app/            ← router, providers, layout y página no encontrada
+├── api/            ← cliente generado (schema.gen.ts), client.ts y hooks de TanStack Query
+├── auth/           ← reservado para la autenticación (#28)
+├── features/<x>/   ← una carpeta por funcionalidad (hoy: home/)
+├── components/     ← UI reutilizable sin dominio
+├── i18n/           ← textos en español y tipos de las claves
+├── lib/            ← utilidades puras (config)
+└── test/           ← renderWithProviders y servidor MSW
+scripts/            ← deploy.sh, check-api.ts, check-bundle-size.ts
+tests/e2e/          ← Playwright
+tests/lint/         ← tests de las reglas de ESLint
+```
 
 ## Requisitos
 
@@ -22,13 +40,19 @@ pnpm dev                     # servidor de desarrollo en http://localhost:5173
 ## Verificación
 
 ```bash
-pnpm lint        # ESLint (no-explicit-any en error)
-pnpm typecheck   # tsc en modo strict
-pnpm test        # Vitest: unitarios (src/**/*.test.ts[x]) y test del script de publicación
-pnpm test:e2e    # Playwright contra `vite preview` (375 y 1280 px, con axe)
-pnpm build       # build de producción en dist/
-pnpm format      # Prettier
+pnpm lint          # ESLint (capas, construcciones prohibidas, i18n…) + prettier --check + pnpm check:api
+pnpm typecheck     # tsc en modo strict (incluye las claves de i18n)
+pnpm test          # Vitest con cobertura ≥ 80 %: unitarios (src/), reglas de lint (tests/lint/) y scripts/
+pnpm test:e2e      # Playwright contra `vite preview` (375 y 1280 px, con axe)
+pnpm build         # build de producción en dist/ + presupuesto: JS inicial ≤ 250 kB gzip
+pnpm format        # Prettier --write
+pnpm generate:api  # regenera src/api/schema.gen.ts desde ../docs/contracts/openapi.yaml
+pnpm check:api     # comprueba que el cliente generado está al día (parte de pnpm lint)
 ```
+
+**Cuando cambie [`docs/contracts/openapi.yaml`](../docs/contracts/openapi.yaml)** hay que ejecutar `pnpm generate:api` y versionar `src/api/schema.gen.ts`; si no, `pnpm lint` falla. El cliente generado no se edita a mano.
+
+Los tests unitarios no usan red: MSW intercepta las peticiones y cualquier petición sin simular hace fallar el test. El `pre-commit` del repositorio ejecuta `pnpm lint` y `pnpm typecheck` cuando el commit toca `front/` (requiere `pnpm` y `pnpm install` hecho).
 
 `pnpm test:e2e` construye la app y la sirve con `vite preview` en `http://127.0.0.1:4173`; no apunta a ningún entorno real: las llamadas a `**/api/v1/ping` se interceptan con `page.route` de Playwright.
 
@@ -36,10 +60,10 @@ pnpm format      # Prettier
 
 Solo variables públicas `VITE_*` (se incrustan en el bundle: nunca secretos). La plantilla es [`.env.example`](.env.example).
 
-| Variable            | Valores                   | Por defecto             | Uso                                                                                                            |
-| ------------------- | ------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `VITE_APP_ENV`      | `local`, `dev`, `prod`... | `local`                 | Entorno que muestra la página inicial. Se lee en `src/lib/config.ts`.                                          |
-| `VITE_API_BASE_URL` | URL del back              | `http://localhost:8000` | URL base del API del back (se ignora la barra final). Se lee en `src/lib/config.ts` y la usa `src/lib/api.ts`. |
+| Variable            | Valores                   | Por defecto             | Uso                                                                                                               |
+| ------------------- | ------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `VITE_APP_ENV`      | `local`, `dev`, `prod`... | `local`                 | Entorno que muestra la página inicial. Se lee en `src/lib/config.ts`.                                             |
+| `VITE_API_BASE_URL` | URL del back              | `http://localhost:8000` | URL base del API del back (se ignora la barra final). Se lee en `src/lib/config.ts` y la usa `src/api/client.ts`. |
 
 ## Ejecución en local contra el back
 

@@ -1,6 +1,6 @@
 # AGENTS.md — front/
 
-Lee primero el [`AGENTS.md` de la raíz](../AGENTS.md). Este fichero define cómo se programa la aplicación web y sus guardrails propios. Solo modificas ficheros dentro de `front/`.
+Lee primero el [`AGENTS.md` de la raíz](../AGENTS.md). Este fichero define cómo se programa la aplicación web, qué reglas no se pueden saltar y **cómo se valida cada una**. Solo modificas ficheros dentro de `front/`. La decisión de arquitectura completa está en el [ADR 0004](../docs/adr/0004-arquitectura-front.md).
 
 ## Propósito
 
@@ -11,106 +11,180 @@ Aplicación web responsive de Turnix, servida como SPA estática desde **Firebas
 
 ## Stack
 
-- **React.js 18 + TypeScript** (modo `strict`) con **Vite**. Todo el código es `.ts` / `.tsx`; no se admite JavaScript.
-- **React Router** para navegación.
-- **TanStack Query** para el estado del servidor; estado local con React (sin store global salvo necesidad justificada).
-- Cliente de API **generado** desde `docs/contracts/openapi.yaml` (`openapi-typescript` + `openapi-fetch`). No se escriben tipos de API a mano.
-- **Firebase Auth** (SDK web) para el inicio de sesión; el ID token se envía al back en cada petición.
-- Estilos: **Tailwind CSS**; componentes accesibles sobre primitivas headless (p. ej. Radix UI).
-- Formularios: **react-hook-form** + **zod**.
-- i18n: **react-i18next**, español como idioma por defecto.
-- Calidad: **ESLint**, **Prettier**, **Vitest** + **Testing Library**, **Playwright** para e2e, **MSW** para mocks de API.
-- Gestor de paquetes: **pnpm**.
+Todo el código es `.ts` / `.tsx`; no se admite JavaScript. Gestor de paquetes: **pnpm** (versión fijada en `packageManager`), con **Node 22**.
+
+| Pieza                                                        | Estado                                                                         |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| React 18 + TypeScript (`strict`) + Vite                      | Instalado                                                                      |
+| React Router v7 (modo librería: `BrowserRouter` + `Routes`)  | Instalado                                                                      |
+| TanStack Query (estado del servidor)                         | Instalado                                                                      |
+| Cliente de API generado (`openapi-typescript` + `openapi-fetch`) | Instalado (`src/api/schema.gen.ts`, versionado)                            |
+| react-i18next (español por defecto, claves tipadas)          | Instalado                                                                      |
+| Tailwind CSS                                                 | Instalado                                                                      |
+| ESLint + Prettier                                            | Instalado (con `eslint-plugin-boundaries`, `eslint-plugin-i18next`, `eslint-comments`) |
+| Vitest + Testing Library + MSW + cobertura v8                | Instalado                                                                      |
+| Playwright + `@axe-core/playwright`                          | Instalado                                                                      |
+| Firebase Auth (SDK web)                                      | Pendiente: issue #28 (`src/auth/`)                                             |
+| Radix UI (primitivas accesibles)                             | Se instala con la primera funcionalidad que lo use                             |
+| react-hook-form + zod (formularios)                          | Se instala con la primera funcionalidad que lo use                             |
+| date-fns (fechas, zona `Europe/Madrid`)                      | Se instala con la primera funcionalidad que lo use                             |
+
+Una dependencia nueva se justifica en el `design.md` del cambio (vigilar el bundle: ver presupuesto).
 
 ## Estructura
 
 ```
 front/
-├── package.json
-├── vite.config.ts
-├── firebase.json             ← configuración de Hosting (rewrites SPA, cabeceras)
+├── package.json · vite.config.ts · eslint.config.ts · eslint-import-resolver.ts · playwright.config.ts
+├── firebase.json             ← Hosting (rewrites SPA, cabeceras)
+├── scripts/                  ← deploy.sh, check-api.ts, check-bundle-size.ts (+ sus tests)
 ├── src/
-│   ├── app/                  ← router, providers, layout
-│   ├── api/                  ← cliente generado + hooks de TanStack Query
-│   ├── auth/                 ← Firebase Auth, guardas de ruta por rol
-│   ├── features/             ← una carpeta por funcionalidad (config, workers, periods, roster-editor, equity, requests...)
-│   ├── components/           ← componentes UI reutilizables sin lógica de dominio
-│   ├── i18n/                 ← textos en español
-│   └── lib/                  ← utilidades (fechas, formato)
+│   ├── main.tsx              ← arranque: <AppProviders><AppRouter/></AppProviders>
+│   ├── app/                  ← router (AppRouter, AppRoutes), providers, layout (App), NotFoundPage, createQueryClient
+│   ├── api/                  ← schema.gen.ts (generado), client.ts y un hook de TanStack Query por operación (ping.ts)
+│   ├── auth/                 ← reservado para #28 (Firebase Auth, sesión, guardas de ruta)
+│   ├── features/<nombre>/    ← una carpeta por funcionalidad (hoy: home/ con HomePage y ApiStatus)
+│   ├── components/           ← UI reutilizable sin dominio ni datos
+│   ├── i18n/                 ← es.json, inicialización y tipos de las claves (i18next.d.ts)
+│   ├── lib/                  ← utilidades puras (config, fechas, formato)
+│   └── test/                 ← renderWithProviders, servidor MSW y handlers
 └── tests/
-    └── e2e/                  ← Playwright
+    ├── e2e/                  ← Playwright
+    └── lint/                 ← tests de las reglas de ESLint (ejecutan ESLint sobre fixtures)
 ```
+
+Un fichero de código en `src/` fuera de estas capas hace fallar `pnpm lint`. Los únicos ficheros sueltos permitidos en `src/` son `main.tsx` y los `*.d.ts`.
+
+### Matriz de capas
+
+| Desde \ puede importar       | app | api | auth | features (misma) | features (otra) | components | i18n | lib | test |
+| ---------------------------- | --- | --- | ---- | ---------------- | --------------- | ---------- | ---- | --- | ---- |
+| `main.tsx`                   | ✔   | ✘   | ✘    | —                | ✘               | ✘          | ✔    | ✘   | ✘    |
+| app                          | ✔   | ✔   | ✔    | ✔                | ✔               | ✔          | ✔    | ✔   | ✘    |
+| features/X                   | ✘   | ✔   | ✔    | ✔                | ✘               | ✔          | ✔    | ✔   | ✘    |
+| auth                         | ✘   | ✔   | ✔    | —                | ✘               | ✘          | ✔    | ✔   | ✘    |
+| components                   | ✘   | ✘   | ✘    | —                | ✘               | ✔          | ✔    | ✔   | ✘    |
+| api                          | ✘   | ✔   | ✘    | —                | ✘               | ✘          | ✘    | ✔   | ✘    |
+| i18n                         | ✘   | ✘   | ✘    | —                | ✘               | ✘          | ✔    | ✘   | ✘    |
+| lib                          | ✘   | ✘   | ✘    | —                | ✘               | ✘          | ✘    | ✔   | ✘    |
+| test/                        | ✔   | ✔   | ✔    | —                | ✘               | ✔          | ✔    | ✔   | ✔    |
+
+- Los tests (`*.test.ts(x)`) pueden importar lo mismo que su capa y, además, `test/`. Ningún fichero de producción importa de `test/`.
+- Entre capas se importa con el alias `@/` (`@/lib/config`); dentro de una misma capa, con rutas relativas.
+- Los paquetes externos no son capas; los restringen las reglas de construcciones prohibidas.
+- Lo compartido entre funcionalidades va a `components/` (UI) o `lib/` (lógica pura).
+
+## Reglas no negociables y cómo se validan
+
+Cada regla falla en un comando concreto. El `pre-commit` ejecuta `pnpm lint` y `pnpm typecheck` cuando el commit toca `front/`, y un hook `PostToolUse` de Claude Code (`.claude/hooks/front-lint.sh`) pasa ESLint sobre cada `.ts`/`.tsx` de `front/` que edita un agente y le devuelve los errores como bloqueo. La CI (`front-checks.yml`) ejecuta `lint`, `typecheck`, `test`, `build` y `test:e2e`.
+
+| Regla                                                                                          | Cómo se valida                                                  | Test que prueba la validación                     |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------- |
+| Código de `src/` solo dentro de las capas                                                      | lint (`boundaries/no-unknown-files`) · pre-commit · hook        | `tests/lint/boundaries.test.ts`                   |
+| Importaciones según la matriz de capas (una `feature` no importa de otra, nada de producción importa de `test/`…) | lint (`boundaries/dependencies`) · pre-commit · hook | `tests/lint/boundaries.test.ts`                   |
+| Sin textos visibles literales (texto JSX, `aria-label`, `title`, `placeholder`, `alt`)         | lint (`i18next/no-literal-string`) · pre-commit · hook          | `tests/lint/i18n.test.ts`                         |
+| Claves de traducción existentes en `es.json`                                                   | typecheck (claves tipadas) · pre-commit                         | `src/i18n/keys.test.ts` (`@ts-expect-error`)      |
+| Sin `localStorage` / `sessionStorage`                                                          | lint (`no-restricted-globals`, `no-restricted-properties`)      | `tests/lint/forbidden.test.ts`                    |
+| Sin `console` (salvo en `scripts/`)                                                            | lint (`no-restricted-globals`)                                  | `tests/lint/forbidden.test.ts`                    |
+| Sin `dangerouslySetInnerHTML`                                                                  | lint (`no-restricted-syntax`)                                   | `tests/lint/forbidden.test.ts`                    |
+| Sin `export default` (salvo `vite.config.ts`, `eslint.config.ts`, `playwright.config.ts`)      | lint (`no-restricted-syntax`)                                   | `tests/lint/forbidden.test.ts`                    |
+| `fetch` solo en `api/` (y `test/`)                                                             | lint (`no-restricted-globals`)                                  | `tests/lint/forbidden.test.ts`                    |
+| Firebase solo en `auth/`; `openapi-fetch` solo en `api/`                                       | lint (`no-restricted-imports`)                                  | `tests/lint/forbidden.test.ts`                    |
+| `new Date()` / `Date.now()` solo en `lib/`                                                     | lint (`no-restricted-syntax`)                                   | `tests/lint/forbidden.test.ts`                    |
+| Sin `@ts-ignore`; `@ts-expect-error` solo con justificación                                    | lint (`@typescript-eslint/ban-ts-comment`)                      | `tests/lint/forbidden.test.ts`                    |
+| Sin `any`                                                                                      | lint (`@typescript-eslint/no-explicit-any`)                     | `tests/lint/forbidden.test.ts`                    |
+| `eslint-disable` siempre con `-- motivo`; nunca de reglas `boundaries/*` ni `i18next/*`; sin directivas sin uso | lint (`eslint-comments/*`, `reportUnusedDisableDirectives`) | `tests/lint/disable-directives.test.ts`           |
+| Formato Prettier                                                                               | lint (`prettier --check`; se corrige con `pnpm format`)         | `tests/lint/format.test.ts`                       |
+| Cliente de API generado al día con `docs/contracts/openapi.yaml` y sin editar a mano           | lint (`pnpm check:api`)                                         | `scripts/check-api.test.ts`, `tests/lint/format.test.ts` |
+| Tipos estrictos (`strict`, `noUncheckedIndexedAccess`…)                                        | typecheck                                                       | —                                                 |
+| Tests unitarios sin red real                                                                   | test (MSW con `onUnhandledFrame: 'error'`)                      | `src/test/msw/server.test.ts`                     |
+| Cobertura ≥ 80 % (líneas, ramas, funciones, sentencias) de `src/`                              | test (`vitest run --coverage`)                                  | el propio umbral de `vite.config.ts`              |
+| JS inicial ≤ 250 kB gzip                                                                       | build (`scripts/check-bundle-size.ts`)                          | `scripts/check-bundle-size.test.ts`               |
+| Accesibilidad WCAG 2.1 AA de las vistas                                                        | test:e2e (axe a 375 y 1280 px)                                  | `tests/e2e/home.spec.ts`                          |
+| Un componente por fichero; nombres del glosario; uniones discriminadas para estados; UX y textos claros | **revisión humana**                                    | —                                                 |
+| El front no es autoridad (la validación definitiva es del back); guardas de ruta solo como UX  | **revisión humana**                                             | —                                                 |
+
+Las reglas de ESLint tienen mensajes en español que nombran la alternativa. Si una regla te bloquea, cambia el código: **no** se desactivan reglas para hacer pasar algo, y las de arquitectura no se pueden desactivar.
 
 ## Convenciones
 
-- Código e identificadores en inglés; **todo texto visible en español** y en ficheros de i18n, nunca literal en componentes.
+- Código e identificadores en inglés; **todo texto visible en español** desde `src/i18n/es.json` con `t()`.
 - Nombres del glosario ([`docs/glossary.md`](../docs/glossary.md)) en tipos y componentes.
-- Componentes funcionales y hooks; un componente por fichero; `features/*` no importan de otras `features/*` (lo compartido va a `components/` o `lib/`).
-- Fechas con zona `Europe/Madrid`; usar `date-fns` — nunca aritmética manual de fechas.
+- Componentes funcionales y hooks; un componente por fichero; exportaciones con nombre.
+- Props tipadas con `type` explícito; los tipos de la API se importan de `src/api/schema.gen.ts` (vía los hooks de `api/`), nunca se redefinen.
+- Uniones discriminadas para estados (p. ej. `status` de una query: `pending` / `success` / `error`) en lugar de booleanos sueltos.
+- Fechas con zona `Europe/Madrid`, siempre desde utilidades de `lib/` (con `date-fns` cuando se instale).
+- Configuración por variables `VITE_*`, leídas en `src/lib/config.ts`; solo valores públicos.
 
-### TypeScript
+## Cliente de API
 
-- `strict: true`, `noUncheckedIndexedAccess: true`, `noImplicitOverride: true`.
-- Prohibido `any` (`@typescript-eslint/no-explicit-any` en error); usar `unknown` y estrechar el tipo. Nada de `@ts-ignore`; `@ts-expect-error` solo con comentario justificativo.
-- Props de componentes tipadas con `type` explícito; los tipos de la API se importan del cliente generado, no se redefinen.
-- Uniones discriminadas para estados (p. ej. estado de una ejecución del solver) en lugar de booleanos sueltos.
-- Configuración por variables `VITE_*`; solo valores públicos (la config web de Firebase es pública, los secretos no existen en el front).
+- `pnpm generate:api` regenera `src/api/schema.gen.ts` desde `../docs/contracts/openapi.yaml` (y lo formatea). El fichero se versiona y **no se edita a mano**.
+- **Cuando cambie `docs/contracts/openapi.yaml`, hay que ejecutar `pnpm generate:api` en una tarea de `front`**: si no, `pnpm lint` (y la CI del front) falla con un mensaje que lo pide.
+- `src/api/client.ts` crea el cliente de `openapi-fetch` con `VITE_API_BASE_URL`. Cada operación tiene su hook de TanStack Query en `src/api/<operación>.ts` (p. ej. `usePing`), que valida la forma de la respuesta.
+- Si el contrato no encaja con lo que necesita el front, el problema está en el contrato: para y repórtalo (no se modifica `docs/contracts/` desde aquí).
 
 ## UX y diseño
 
 - **Mobile-first** para las vistas de Trabajador; el editor de cuadrantes está optimizado para escritorio pero no se rompe en móvil.
 - Usuarios no técnicos: lenguaje claro, sin jerga técnica, confirmaciones antes de acciones irreversibles (publicar).
 - Los diagnósticos del solver y las violaciones de reglas duras se muestran tal y como los explica el back, señalando el día y el puesto afectados.
-- Accesibilidad **WCAG 2.1 AA**: navegación por teclado, contraste, etiquetas, no depender solo del color (importante en el calendario de turnos).
+- Accesibilidad **WCAG 2.1 AA**: navegación por teclado, contraste, etiquetas, no depender solo del color.
 - Estados de carga, vacío y error en todas las vistas con datos.
 
 ## Reglas de negocio
 
-- El front **no** es autoridad: puede mostrar avisos inmediatos en el editor manual, pero la validación definitiva la hace el back y su respuesta prevalece.
-- No se oculta información por seguridad solo en el cliente: el control de acceso lo aplica el back; las guardas de ruta son solo UX.
+- El front **no** es autoridad: puede mostrar avisos inmediatos, pero la validación definitiva la hace el back y su respuesta prevalece.
+- El control de acceso lo aplica el back; las guardas de ruta son solo UX.
 
 ## Comandos
 
 ```bash
 pnpm install
-pnpm generate:api        # regenera el cliente desde ../docs/contracts/openapi.yaml
-pnpm dev
-pnpm lint && pnpm typecheck
-pnpm test                # Vitest
-pnpm test:e2e            # Playwright (con MSW o emuladores de Firebase)
-pnpm build
+pnpm generate:api   # regenera src/api/schema.gen.ts desde ../docs/contracts/openapi.yaml
+pnpm check:api      # comprueba que el cliente generado está al día (lo ejecuta pnpm lint)
+pnpm dev            # servidor de desarrollo en http://localhost:5173
+pnpm lint           # ESLint + prettier --check (pnpm format:check) + pnpm check:api
+pnpm format         # Prettier --write
+pnpm typecheck      # tsc -b
+pnpm test           # Vitest con cobertura (umbral 80 % en las cuatro métricas)
+pnpm build          # tsc + vite build + presupuesto de bundle (JS inicial ≤ 250 kB gzip)
+pnpm test:e2e       # Playwright contra vite preview, API simulada con page.route
 ```
+
+Durante el ciclo TDD: `pnpm exec vitest run <ruta>`.
 
 ## Tests unitarios (obligatorios)
 
-**Ninguna tarea está terminada sin al menos un test unitario que la compruebe.**
+**Ninguna tarea está terminada sin al menos un test unitario que la compruebe, que falla sin la implementación.**
 
-- **Herramienta:** **Vitest** (entorno `jsdom`) + **Testing Library** (`@testing-library/react`, `@testing-library/user-event`, `@testing-library/jest-dom`).
-- **Ubicación:** junto al fichero que prueba, con sufijo `.test.ts` / `.test.tsx` (p. ej. `features/requests/RequestForm.tsx` → `features/requests/RequestForm.test.tsx`).
-- **Qué cuenta como unitario:** sin backend real, sin Firebase real y sin navegador real. Las llamadas a la API se interceptan con **MSW**; Firebase Auth se sustituye por un mock del módulo `auth/`. Cada test monta lo mínimo (un componente, un hook o una función) con un helper `renderWithProviders` (router + QueryClient + i18n).
-- **Qué se prueba según el tipo de código:**
-  - Funciones puras de `lib/` y de `features/*` (formato de fechas, cálculo de la matriz para mostrar, agrupación de turnos): entradas → salida.
-  - Hooks (`api/`, `features/*/hooks`): con `renderHook`, comprobando estados de carga, éxito y error.
-  - Componentes: comportamiento visible para el usuario, no detalles internos. Se buscan elementos por rol y texto accesible (`getByRole`, `getByLabelText`), se interactúa con `userEvent` y se comprueba lo que aparece en pantalla (p. ej. al enviar una petición sin fecha se muestra el error; si el back devuelve una violación de saliente, el aviso aparece en el día correcto).
-  - Guardas de ruta: un Trabajador no ve las pantallas de Administrador.
-- **Forma del test:** `describe('<Componente>')` + `it('<hace algo> cuando <condición>')`, en *Arrange / Act / Assert*; sin snapshots como única comprobación; sin esperas arbitrarias (`findBy*` / `waitFor`).
-- **Ciclo:** se escribe el test primero, se ve fallar, se implementa y se ve pasar (TDD). Un bug corregido lleva un test que lo reproduce.
-- **Comando:** `pnpm test` (Vitest) debe pasar en verde antes de dar la tarea por cerrada; el informe final indica qué tests se añadieron.
+- **Herramientas:** Vitest (`jsdom`) + Testing Library (`@testing-library/react`, `user-event`, `jest-dom`) + **MSW**.
+- **Ubicación:** junto al fichero que prueba, con sufijo `.test.ts` / `.test.tsx`.
+- **Sin red real:** `src/test/setup.ts` arranca el servidor MSW de `src/test/msw/server.ts` con `onUnhandledFrame: 'error'`; una petición sin handler hace fallar el test. Los handlers por defecto (`src/test/msw/handlers.ts`) están tipados con el contrato; cada test los sobrescribe con `server.use(http.get(PING_URL, …))`.
+- **Sin Firebase real:** cuando exista `auth/` (#28), se sustituye por un mock del módulo.
+- **Montaje:** `renderWithProviders(ui, { route })` y `renderHookWithProviders(hook, { route, queryClient })` de `src/test/renderWithProviders.tsx` montan `MemoryRouter`, un `QueryClient` nuevo sin reintentos (`createQueryClient({ retry: false })`) e i18n.
+- **Forma:** `describe('<Unidad>')` + `it('<hace algo> cuando <condición>')`, en Arrange / Act / Assert; sin snapshots como única comprobación; sin esperas arbitrarias (`findBy*` / `waitFor`).
 
-Los tests e2e con Playwright son **adicionales** para los flujos principales, pero no sustituyen al unitario.
+### Receta TDD por tipo de unidad
+
+1. **Función pura (`lib/`, `features/*`)** — test de entradas → salida; RED; implementar; GREEN.
+2. **Hook de API (`api/<operación>.ts`)** — `renderHookWithProviders(() => useX())` con `server.use(...)` para cada caso: cargando → éxito, error HTTP (sin reintentos si así se decide), cuerpo inesperado, error de red y URL construida con `VITE_API_BASE_URL`. Ejemplo: `src/api/ping.test.ts`.
+3. **Componente** — `renderWithProviders(<X />)` con MSW; buscar por rol y texto accesible (`getByRole`, `getByLabelText`), interactuar con `userEvent` y comprobar lo que se ve. Ejemplo: `src/features/home/ApiStatus.test.tsx`.
+4. **Ruta / página** — `renderWithProviders(<AppRoutes />, { route: '/ruta' })` y navegar con `userEvent`. Ejemplo: `src/app/NotFoundPage.test.tsx`.
+5. **Regla de lint nueva** — test en `tests/lint/` con `lintFixtures(suite, ficheros)`, que ejecuta ESLint con la configuración real sobre una raíz de prueba generada en `tests/lint/__fixtures__/` (ignorada por git, lint, tsc y cobertura).
+6. **Script (`scripts/`)** — lógica pura exportada y testeada; el `main` solo lee ficheros y llama a esa lógica.
+
+Al cerrar la tarea: `pnpm lint && pnpm typecheck && pnpm test && pnpm build` en verde. Los e2e con Playwright son **adicionales** para los flujos principales; no sustituyen al unitario.
 
 ## Definición de terminado
 
-- **Al menos un test unitario por tarea** según la sección anterior, que falla sin la implementación.
-- Al menos un e2e del flujo principal afectado.
-- Revisado en anchura móvil (375 px) y escritorio (1280 px).
-- Sin errores de accesibilidad detectables con `@axe-core/playwright` en las vistas tocadas.
-- `lint`, `typecheck`, `test` y `build` en verde.
+- Al menos un test unitario por tarea, que falla sin la implementación.
+- Al menos un e2e del flujo principal afectado, revisado a 375 px y 1280 px, sin violaciones de axe en las vistas tocadas.
+- `lint`, `typecheck`, `test` (cobertura ≥ 80 %), `build` (presupuesto) y `test:e2e` en verde.
 
 ## Guardrails
 
-- No editar el cliente generado a mano; si no encaja con el back, el problema está en el contrato: para y repórtalo.
-- No modificar `docs/contracts/`.
-- No guardar tokens en `localStorage` manualmente (lo gestiona el SDK de Firebase); no registrar tokens ni datos personales en consola.
-- No apuntar a entornos reales (dev/prod) desde tests.
-- No añadir dependencias pesadas sin justificarlo en el `design.md` del cambio (vigilar el tamaño del bundle).
+- No editar `src/api/schema.gen.ts` a mano ni modificar `docs/contracts/`.
+- No guardar tokens en el almacenamiento del navegador (lo gestiona el SDK de Firebase); no registrar tokens ni datos personales.
+- No apuntar a entornos reales (dev/prod) desde tests: unitarios con MSW, e2e con `page.route`.
+- No desactivar reglas, tests ni umbrales para hacer pasar algo.
+- No añadir dependencias sin justificarlas en el `design.md` del cambio.
