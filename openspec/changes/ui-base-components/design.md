@@ -70,13 +70,14 @@ Props nativas de `<button>` + `variant: 'primary' | 'secondary' | 'outline' | 'd
 
 ### D6. Layout en `App` + `AppHeader`
 
-- `src/app/AppHeader.tsx`: `<header>` `sticky top-0 h-14 bg-white/90 backdrop-blur border-b`, con el logo centrado (`flex justify-center items-center`), envuelto en `<Link to="/">` cuyo nombre accesible es «Turnix» (`alt` desde i18n). El logo es una imagen SVG en `src/app/assets/logo.svg` importada por Vite (lleva hash y caché larga).
+- `src/app/AppHeader.tsx`: `<header>` `sticky top-0 h-14 bg-white/90 backdrop-blur border-b`, con el logo centrado (`flex justify-center items-center`), envuelto en `<Link to="/">` cuyo nombre accesible es «Turnix» (`alt` desde i18n). El logo es horizontal: **símbolo + palabra «Turnix»** uno junto a otro, a unos 32 px de alto, sin el lema y sin fondo.
+- Origen del logo: el humano aporta `TurnixLogo.svg` (vertical, 954×971: símbolo arriba, palabra «Turnix» y el lema «Gestión inteligente de guardias» debajo, con un trazo de fondo opaco `#F4F8FC` del tamaño del lienzo). De él se derivan dos SVG recortados con `viewBox`: `src/app/assets/logo-symbol.svg` (solo el símbolo) y `src/app/assets/logo-wordmark.svg` (solo la palabra). En cada recorte se elimina el trazo de fondo del lienzo y los trazos que quedan completamente fuera del área recortada, para no cargar trazos invisibles. Se importan con Vite (llevan hash y caché larga). El símbolo es decorativo (`alt=""`) y la palabra lleva el `alt` «Turnix», de modo que el enlace se anuncia una sola vez.
 - `App` pinta `<AppHeader />` y `<main className="…"><Outlet /></main>`. `HomePage` y `NotFoundPage` cambian su `<main>` por un `<div>`/`<section>` y sustituyen `slate-*`/`blue-*` por tokens. Su comportamiento y textos no cambian.
 - El logo vive en `app/` (no en `components/`) porque es parte de la estructura de la aplicación, no un componente reutilizable.
 
 ### D7. Favicon
 
-`front/public/favicon.svg`, servido tal cual por Vite y Firebase Hosting, y `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />` en `index.html`. **Los SVG del logo y del favicon los aporta el humano**: la tarea queda bloqueada hasta tenerlos y no se dibuja ninguno provisional.
+`front/public/favicon.svg`, servido tal cual por Vite y Firebase Hosting, y `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />` en `index.html`. Decisión del humano: el favicon es **el símbolo recortado del `TurnixLogo.svg`** (mismo recorte que `logo-symbol.svg`, con `viewBox` cuadrado), no el `TurnixFavicon.png` aportado (PNG de 537 px y 226 kB). No se dibuja ni se redibuja nada: solo se recorta el SVG aportado.
 
 ### D8. Catálogo solo fuera de producción
 

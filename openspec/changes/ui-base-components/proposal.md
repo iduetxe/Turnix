@@ -24,7 +24,7 @@ Cubre la base de interfaz de PRD §6 (aplicación web responsive, accesible y en
 
 ### Decisiones tomadas con el humano
 
-- **Logo y favicon**: los aporta el humano durante la implementación (SVG). Mientras no estén, la tarea correspondiente queda bloqueada; no se inventa ningún logo.
+- **Logo y favicon**: los aporta el humano (`TurnixLogo.svg`, vertical con símbolo, palabra y lema). En la cabecera se muestra en horizontal **símbolo + palabra «Turnix»**, sin lema ni fondo, recortando el SVG aportado. El favicon es el **símbolo recortado** del mismo SVG. No se dibuja ningún logo nuevo.
 - **Select**: `<select>` nativo estilizado, sin Radix (sin descripción por opción).
 - **Tipografía**: pila de sistema (fuente *sans* de Tailwind), sin dependencias de fuentes.
 - **Catálogo**: ruta `/catalogo-ui` solo en entornos distintos de producción.
