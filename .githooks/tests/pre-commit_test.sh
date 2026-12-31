@@ -33,6 +33,10 @@ printf '%s | %s\n' "$(pwd)" "$*" >>"$FAKE_UV_LOG"
 if [ -n "${FAKE_UV_MSG:-}" ]; then
   printf '%s\n' "$FAKE_UV_MSG" >&2
 fi
+case "$*" in
+  *lint-imports*) exit "${FAKE_UV_LINT_EXIT:-${FAKE_UV_EXIT:-0}}" ;;
+  *openapi_export*) exit "${FAKE_UV_CHECK_EXIT:-${FAKE_UV_EXIT:-0}}" ;;
+esac
 exit "${FAKE_UV_EXIT:-0}"
 EOF
 chmod +x "$fakebin/uv"
@@ -99,6 +103,11 @@ try_commit() {
 uv_called() { [ -s "$uv_log" ]; }
 pnpm_called() { [ -s "$pnpm_log" ]; }
 pnpm_called_with() { [ -f "$pnpm_log" ] && grep -qF -- "$1" "$pnpm_log"; }
+uv_ran() { [ -f "$uv_log" ] && grep -qF -- "$1" "$uv_log"; }
+show_uv_log() { echo "uv.log: $(cat "$uv_log" 2>/dev/null)" >>"$out"; }
+
+check_cmd="run --frozen python -m turnix_back.openapi_export --check"
+lint_cmd="run --frozen lint-imports"
 
 # --- (a) main y develop → rechazado ------------------------------------------
 for b in main develop; do
@@ -198,6 +207,68 @@ else
   pass "(f) commit solo en openapi.yaml con check correcto aceptado"
 fi
 
+if [ -f "$uv_log" ] && grep -qF "lint-imports" "$uv_log"; then
+  show_uv_log
+  fail "(f) commit solo en openapi.yaml no ejecuta lint-imports"
+else
+  pass "(f) commit solo en openapi.yaml no ejecuta lint-imports"
+fi
+
+r="$work/g"
+new_repo "$r"
+if PATH="$fakebin:$base_path" FAKE_UV_CHECK_EXIT=1 try_commit "$r" back/app.py; then
+  fail "(g) commit en back/ con contrato fallido rechazado"
+elif uv_ran "lint-imports"; then
+  show_uv_log
+  fail "(g) commit en back/ con contrato fallido no llega a ejecutar lint-imports"
+else
+  pass "(g) commit en back/ con contrato fallido rechazado sin ejecutar lint-imports"
+fi
+
+r="$work/h"
+new_repo "$r"
+if PATH="$fakebin:$base_path" FAKE_UV_LINT_EXIT=1 FAKE_UV_MSG="salida de lint-imports" \
+  try_commit "$r" back/app.py; then
+  fail "(h) commit en back/ con lint-imports fallido rechazado"
+elif ! grep -qF "cd back && uv run lint-imports" "$out"; then
+  show_uv_log
+  fail "(h) mensaje con 'cd back && uv run lint-imports'"
+else
+  pass "(h) commit en back/ con lint-imports fallido rechazado con 'cd back && uv run lint-imports'"
+fi
+if uv_ran "$r/back | $lint_cmd"; then
+  pass "(h) lint-imports se invoca desde back/ con '$lint_cmd'"
+else
+  : >"$out"; show_uv_log
+  fail "(h) lint-imports se invoca desde back/ con '$lint_cmd'"
+fi
+
+r="$work/i"
+new_repo "$r"
+if ! PATH="$fakebin:$base_path" FAKE_UV_EXIT=0 try_commit "$r" back/app.py; then
+  fail "(i) commit en back/ con contrato y arquitectura correctos aceptado"
+elif ! uv_ran "$r/back | $check_cmd" || ! uv_ran "$r/back | $lint_cmd"; then
+  show_uv_log
+  fail "(i) commit en back/ correcto ejecuta contrato y lint-imports"
+elif [ "$(grep -n "$check_cmd" "$uv_log" | cut -d: -f1)" -gt \
+  "$(grep -n "$lint_cmd" "$uv_log" | cut -d: -f1)" ]; then
+  show_uv_log
+  fail "(i) el contrato se comprueba antes que lint-imports"
+else
+  pass "(i) commit en back/ correcto aceptado tras contrato y lint-imports (en ese orden)"
+fi
+
+r="$work/j"
+new_repo "$r"
+if ! PATH="$fakebin:$base_path" FAKE_UV_LINT_EXIT=1 try_commit "$r" front/index.html; then
+  fail "(j) commit solo en front/ con lint-imports fallido aceptado"
+elif uv_called; then
+  show_uv_log
+  fail "(j) commit solo en front/ no invoca uv"
+else
+  pass "(j) commit solo en front/ aceptado sin invocar uv"
+fi
+
 # --- Bloque del front (pnpm lint / pnpm typecheck) ---
 
 r="$work/fa"
@@ -276,6 +347,19 @@ if PATH="$fakebin:$base_path" FAKE_PNPM_LINT_EXIT=1 try_commit "$r" front/index.
   fail "(front f) commit en back/ y front/ con lint fallido rechazado aunque el back pase"
 else
   pass "(front f) commit en back/ y front/ con lint fallido rechazado aunque el back pase"
+fi
+
+r="$work/k"
+new_repo "$r"
+echo "cambio $$" >>"$r/back/app.py"
+git -C "$r" add -- back/app.py
+if PATH="$fakebin:$base_path" FAKE_UV_LINT_EXIT=1 try_commit "$r" front/index.html; then
+  fail "(k) commit en back/ y front/ con lint-imports fallido rechazado aunque el front pase"
+elif ! grep -qF "cd back && uv run lint-imports" "$out"; then
+  show_uv_log
+  fail "(k) mensaje con 'cd back && uv run lint-imports'"
+else
+  pass "(k) commit en back/ y front/ con lint-imports fallido rechazado aunque el front pase"
 fi
 
 echo

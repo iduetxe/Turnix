@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from turnix_back.config import Settings
+from turnix_back.core.config import Settings
 from turnix_back.main import API_CONTRACT_VERSION, create_app
 
 __all__ = ["API_CONTRACT_VERSION", "DEFAULT_OUTPUT", "REGENERATE_COMMAND", "main", "render_openapi"]

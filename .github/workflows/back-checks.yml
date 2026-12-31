@@ -43,6 +43,14 @@ jobs:
       - name: Tipos (mypy --strict)
         run: uv run mypy src
 
+      - name: Arquitectura (import-linter)
+        run: uv run lint-imports
+
+      # Mismo back/docker-compose.yml que en local (db-test: postgres:17, tmpfs,
+      # localhost:5433); --wait espera al healthcheck. ubuntu-24.04 trae Compose v2.
+      - name: Base de datos de tests (PostgreSQL en Docker)
+        run: docker compose up -d --wait db-test
+
       - name: Tests (unitarios, integración y contrato)
         run: uv run pytest
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bloques independientes: rama protegida → contrato del back → front.
+# Bloques independientes: rama protegida → back (contrato y arquitectura) → front.
 # Limitación: las comprobaciones usan el árbol de trabajo, no solo el índice.
 
 # GitFlow: prohibido hacer commit directamente en main o develop
@@ -15,12 +15,13 @@ top=$(git rev-parse --show-toplevel) || exit 1
 
 # Contrato OpenAPI: si el commit toca back/ o docs/contracts/openapi.yaml,
 # docs/contracts/openapi.yaml debe coincidir con el que genera el back.
-check_back_contract() {
+# Arquitectura: si además toca back/, `lint-imports` (import-linter) debe pasar.
+check_back() {
   regen="cd back && uv run python -m turnix_back.openapi_export"
 
   if ! command -v uv >/dev/null 2>&1; then
     echo "✖ Este commit toca back/ o docs/contracts/openapi.yaml y hace falta 'uv'"
-    echo "  en el PATH para comprobar que el contrato OpenAPI está al día."
+    echo "  en el PATH para comprobar el contrato OpenAPI y la arquitectura del back."
     echo "  Instálalo (https://docs.astral.sh/uv/) y repite el commit."
     exit 1
   fi
@@ -30,6 +31,15 @@ check_back_contract() {
     echo "  Regenéralo y añádelo al commit:"
     echo "    $regen"
     echo "    git add docs/contracts/openapi.yaml"
+    exit 1
+  fi
+
+  [ -z "$(git diff --cached --name-only -- back/)" ] && return 0
+
+  if ! (cd "$top/back" && uv run --frozen lint-imports); then
+    echo "✖ El back viola las reglas de arquitectura (import-linter)."
+    echo "  Para ver las violaciones, ejecuta:"
+    echo "    cd back && uv run lint-imports"
     exit 1
   fi
 }
@@ -54,7 +64,7 @@ check_front() {
 }
 
 if [ -n "$(git diff --cached --name-only -- back/ docs/contracts/openapi.yaml)" ]; then
-  check_back_contract
+  check_back
 fi
 
 if [ -n "$(git diff --cached --name-only -- front/)" ]; then

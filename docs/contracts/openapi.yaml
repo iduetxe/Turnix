@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Turnix API
-  version: 0.1.0
+  version: 0.2.0
 servers:
 - url: /
 paths:
@@ -33,6 +33,79 @@ paths:
               schema:
                 $ref: '#/components/schemas/PingResponse'
       security: []
+  /api/v1/me:
+    get:
+      tags:
+      - users
+      summary: Datos del usuario autenticado
+      description: Devuelve el nombre, el email y si es superadministrador del usuario
+        autenticado, tal como están guardados en la base de datos del back.
+      operationId: getMe
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '401':
+          description: No autenticado
+          content:
+            application/problem+json:
+              schema:
+                properties:
+                  type:
+                    type: string
+                    title: Type
+                    default: about:blank
+                  title:
+                    type: string
+                    title: Title
+                  status:
+                    type: integer
+                    title: Status
+                  detail:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                    title: Detail
+                type: object
+                required:
+                - title
+                - status
+                title: ProblemDetails
+                description: Body of every error response (RFC 9457), as documented
+                  in the OpenAPI contract.
+        '403':
+          description: Acceso denegado
+          content:
+            application/problem+json:
+              schema:
+                properties:
+                  type:
+                    type: string
+                    title: Type
+                    default: about:blank
+                  title:
+                    type: string
+                    title: Title
+                  status:
+                    type: integer
+                    title: Status
+                  detail:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                    title: Detail
+                type: object
+                required:
+                - title
+                - status
+                title: ProblemDetails
+                description: Body of every error response (RFC 9457), as documented
+                  in the OpenAPI contract.
+      security:
+      - bearerAuth: []
 components:
   schemas:
     HealthResponse:
@@ -45,6 +118,25 @@ components:
       required:
       - status
       title: HealthResponse
+    MeResponse:
+      properties:
+        name:
+          type: string
+          title: Name
+        email:
+          type: string
+          title: Email
+        is_super_admin:
+          type: boolean
+          title: Is Super Admin
+      type: object
+      required:
+      - name
+      - email
+      - is_super_admin
+      title: MeResponse
+      description: '`GET /api/v1/me`: data of the authenticated user stored in the
+        back.'
     PingResponse:
       properties:
         message:
@@ -59,3 +151,9 @@ components:
       - message
       - version
       title: PingResponse
+  securitySchemes:
+    bearerAuth:
+      type: http
+      description: ID token de Firebase del usuario.
+      scheme: bearer
+      bearerFormat: JWT

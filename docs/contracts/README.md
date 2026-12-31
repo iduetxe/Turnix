@@ -8,14 +8,14 @@ Los contratos se crean o modifican **siempre** a través de un cambio de OpenSpe
 
 | Fichero | Contrato | Formato | Estado |
 |---|---|---|---|
-| [`openapi.yaml`](openapi.yaml) | API REST del back consumida por el front (front ↔ back) | OpenAPI 3.1, `info.version` `0.1.0` | Generado desde el back (cambio `back-skeleton`, issue #6) |
+| [`openapi.yaml`](openapi.yaml) | API REST del back consumida por el front (front ↔ back) | OpenAPI 3.1, `info.version` `0.2.0` | Generado desde el back (cambio `back-skeleton`, issue #6; `GET /api/v1/me` y `bearerAuth` en el cambio `back-auth-users`, issue #27) |
 | `solver-input.schema.json` | Entrada autocontenida del solver (back → solver) | JSON Schema 2020-12 con `schema_version` | *Pendiente* ([arquitectura §6](../architecture.md#6-contratos)) |
 | `solver-output.schema.json` | Resultado del solver (solver → back) | JSON Schema 2020-12 con `schema_version` | *Pendiente* ([arquitectura §6](../architecture.md#6-contratos)) |
 | `solver-callbacks.md` | Endpoints internos de progreso y resultado (solver → back) | Markdown | *Pendiente* ([arquitectura §6](../architecture.md#6-contratos)) |
 
 ## `openapi.yaml`: se genera, no se edita a mano
 
-`openapi.yaml` lo **genera el back** a partir de la propia aplicación FastAPI (`create_app().openapi()`). **No se edita a mano**: cualquier cambio del contrato se hace cambiando el back y regenerando el fichero. La salida es determinista y `info.version` es la versión del contrato (`0.1.0`), no la versión desplegada (`APP_VERSION`), así que el resultado no depende del entorno.
+`openapi.yaml` lo **genera el back** a partir de la propia aplicación FastAPI (`create_app().openapi()`). **No se edita a mano**: cualquier cambio del contrato se hace cambiando el back y regenerando el fichero. La salida es determinista y `info.version` es la versión del contrato (`0.2.0`), no la versión desplegada (`APP_VERSION`), así que el resultado no depende del entorno.
 
 ### Regenerar el contrato
 
@@ -50,13 +50,13 @@ docs/contracts/openapi.yaml está desactualizado. Regenéralo con: cd back && uv
 |---|---|---|---|---|
 | `GET /health` | `getHealth` | Pública | `{"status":"ok"}` | En `openapi.yaml` |
 | `GET /api/v1/ping` | `getPing` | Pública | `{"message":"pong","version":"<string>"}` | En `openapi.yaml` |
-| `GET /api/v1/me` | `getMe` | `bearerAuth` | `{"name":"<string>","email":"<string>","is_super_admin":<boolean>}` ([ejemplo](examples/me-response.json)) | *Pendiente (#27)* |
+| `GET /api/v1/me` | `getMe` | `bearerAuth` | `{"name":"<string>","email":"<string>","is_super_admin":<boolean>}` ([ejemplo](examples/me-response.json)) | En `openapi.yaml` |
 
 - `GET /health` es la sonda de vida (liveness) y está fuera del prefijo versionado `/api/v1`.
-- El documento declara `servers: [{url: "/"}]` y `security: []` en `GET /health` y `GET /api/v1/ping`, que son y seguirán siendo públicas (sin autenticación). El resto de operaciones de `/api/v1` exigen `bearerAuth` ([sección siguiente](#autenticación-bearerauth)). Hoy `openapi.yaml` aún no incluye el `securityScheme` ni `GET /api/v1/me`: los añade el back al implementarlos y regenerar el fichero (*Pendiente (#27)*).
+- El documento declara `servers: [{url: "/"}]` y `security: []` en `GET /health` y `GET /api/v1/ping`, que son y seguirán siendo públicas (sin autenticación). El resto de operaciones de `/api/v1` exigen `bearerAuth` ([sección siguiente](#autenticación-bearerauth)), declarado en `components.securitySchemes` y en la `security` de cada operación (hoy, `GET /api/v1/me`).
 - En `GET /api/v1/ping`, `version` es la versión desplegada del back (`APP_VERSION`; por defecto, la versión del paquete `turnix-back`).
 
-### `GET /api/v1/me` (*Pendiente (#27)*)
+### `GET /api/v1/me`
 
 Devuelve los datos del usuario autenticado, tal como están guardados en la base de datos del back:
 
@@ -72,11 +72,13 @@ Devuelve los datos del usuario autenticado, tal como están guardados en la base
 | `401` | Sin cabecera `Authorization`, o con un token inválido, caducado o mal formado. |
 | `403` | Token válido, pero el uid no existe en la BD o el usuario está desactivado. |
 
+Las respuestas `401` y `403` tienen cuerpo `application/problem+json` ([formato de error](#formato-de-error-applicationproblemjson)).
+
 El ejemplo [`examples/me-response.json`](examples/me-response.json) (datos ficticios) lo usan el back en el test del endpoint y el front en sus mocks.
 
 ## Autenticación (`bearerAuth`)
 
-Contrato fijado por el cambio de OpenSpec `auth-authorization-docs` (issue #25; spec `api-auth`) y decisión en el [ADR 0002](../adr/0002-autorizacion-bd-servicio-en-ruta.md). Su reflejo en `openapi.yaml` está *Pendiente (#27)*.
+Contrato fijado por el cambio de OpenSpec `auth-authorization-docs` (issue #25; spec `api-auth`) y decisión en el [ADR 0002](../adr/0002-autorizacion-bd-servicio-en-ruta.md). Reflejado en `openapi.yaml` desde la versión `0.2.0` (cambio `back-auth-users`, issue #27).
 
 - **Esquema de seguridad `bearerAuth`**: HTTP bearer (`type: http`, `scheme: bearer`, `bearerFormat: JWT`), lo que genera FastAPI con `HTTPBearer`. El nombre `bearerAuth` y el `operationId` `getMe` son normativos: el `openapi.yaml` regenerado debe usarlos tal cual.
 - **Token**: el front envía el ID token de Firebase del usuario en la cabecera `Authorization: Bearer <ID token>`. El back lo verifica y resuelve el usuario y sus permisos en su propia base de datos a partir del uid; no lee roles ni servicios de claims del token.
@@ -91,3 +93,25 @@ Contrato fijado por el cambio de OpenSpec `auth-authorization-docs` (issue #25; 
   | `403` | En `/api/v1/services/{service_id}/...`, el usuario tiene acceso al Servicio pero no el rol que exige la operación. |
 
 - **Rutas**: los endpoints que operan sobre datos de un Servicio siguen el patrón `/api/v1/services/{service_id}/...`. Fuera de ese prefijo solo hay rutas sin tenant: `GET /api/v1/me`, el alta de servicios y `/internal/*` (estas últimas autenticadas con OIDC de la service account del solver, no con `bearerAuth`).
+
+### Formato de error (`application/problem+json`)
+
+Las respuestas `401` y `403` de las operaciones con `bearerAuth` tienen cuerpo `application/problem+json` ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), con el esquema `ProblemDetails` declarado en `openapi.yaml`:
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `type` | `string` | Siempre `about:blank`. |
+| `title` | `string` | Título del error en español: `No autenticado` (`401`) o `Acceso denegado` (`403`). |
+| `status` | `integer` | El código HTTP. |
+| `detail` | `string` (opcional) | Explicación en español para la persona usuaria. |
+
+Ejemplo de `401` (las respuestas `401` incluyen además la cabecera `WWW-Authenticate: Bearer`):
+
+```json
+{
+  "type": "about:blank",
+  "title": "No autenticado",
+  "status": 401,
+  "detail": "Falta la cabecera Authorization: Bearer <ID token>."
+}
+```

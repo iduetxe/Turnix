@@ -2,19 +2,22 @@
 
 from collections.abc import Sequence
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.params import Depends
 
-from turnix_back.api.health import router as health_router
-from turnix_back.api.v1.router import api_v1_router
-from turnix_back.config import Settings
+from turnix_back.core.config import Settings
+from turnix_back.core.errors import register_error_handlers
+from turnix_back.health.router import router as health_router
+from turnix_back.health.router import v1_router as health_v1_router
+from turnix_back.users.router import router as users_router
 
 API_TITLE = "Turnix API"
 # Version of the API contract (docs/contracts/openapi.yaml), not the deployed APP_VERSION.
-API_CONTRACT_VERSION = "0.1.0"
+API_CONTRACT_VERSION = "0.2.0"
 # Relative server: the same contract applies to local, container and Cloud Run URLs.
 API_SERVERS = [{"url": "/"}]
+API_V1_PREFIX = "/api/v1"
 CORS_ALLOWED_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 CORS_ALLOWED_HEADERS = ["Authorization", "Content-Type"]
 CORS_MAX_AGE_SECONDS = 600
@@ -33,6 +36,7 @@ def create_app(
     settings = settings or Settings()
     app = FastAPI(title=API_TITLE, version=API_CONTRACT_VERSION, servers=API_SERVERS)
     app.state.settings = settings
+    register_error_handlers(app)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_allowed_origins,
@@ -42,8 +46,16 @@ def create_app(
         max_age=CORS_MAX_AGE_SECONDS,
     )
     app.include_router(health_router)
-    app.include_router(api_v1_router, dependencies=list(v1_dependencies))
+    app.include_router(_build_api_v1_router(), dependencies=list(v1_dependencies))
     return app
+
+
+def _build_api_v1_router() -> APIRouter:
+    """Single router for every business endpoint under `/api/v1` (one per app)."""
+    api_v1_router = APIRouter(prefix=API_V1_PREFIX)
+    api_v1_router.include_router(health_v1_router)
+    api_v1_router.include_router(users_router)
+    return api_v1_router
 
 
 app = create_app()
