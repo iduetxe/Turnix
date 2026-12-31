@@ -6,7 +6,7 @@ Procedimiento completo para desplegar el entorno `dev` de Turnix en Google Cloud
 
 En los ejemplos se usa el proyecto ficticio `turnix-dev-example`; sustitúyelo por el ID real del proyecto de `dev`, que **nunca** se versiona.
 
-Para la guía práctica paso a paso, con los comandos listos para copiar, consulta [`arch/README.md`](../../arch/README.md); esta guía es la referencia completa (permisos, recuperación y resolución de problemas). El detalle del front está en [`front/README.md`](../../front/README.md) y el del back en [`back/README.md`](../../back/README.md). Para dar de alta el primer superadministrador de un entorno ya desplegado, ver la [guía del primer superadministrador](first-superadmin.md) (*Pendiente (#27)*).
+Para la guía práctica paso a paso, con los comandos listos para copiar, consulta [`arch/README.md`](../../arch/README.md); esta guía es la referencia completa (permisos, recuperación y resolución de problemas). El detalle del front está en [`front/README.md`](../../front/README.md) y el del back en [`back/README.md`](../../back/README.md). Para dar de alta el primer superadministrador de un entorno ya desplegado, ver la [guía del primer superadministrador](first-superadmin.md).
 
 ## 1. Visión general
 
@@ -354,7 +354,7 @@ SELECT 1;
 
 Debe obtener el resultado sin introducir ninguna contraseña. Desde ese momento, `postgres` no se usa para nada más (su contraseña queda inutilizada, punto 7 del paso 3). Cloud SQL Studio funciona con la instancia de solo IP privada (acceso privado a servicios): comprobado en `dev` tras el primer `apply` del cambio `auth-database-infra`.
 
-**6. Actualizar la imagen del job de administración.** Terraform ignora la imagen del job, igual que la del servicio. El pipeline del back aún no la actualiza (se abordará en #27 u otra issue). Por eso, cada vez que se publique el back ([4.3](#43-publicar-el-back-en-cloud-run) o [sección 11](#11-despliegue-continuo)) y antes de ejecutar un comando de administración, hay que dar al job la misma imagen que el servicio:
+**6. Actualizar la imagen del job de administración.** Terraform ignora la imagen del job, igual que la del servicio. El pipeline del back aún no la actualiza ni aplica las migraciones (*Pendiente*: queda fuera del cambio `back-auth-users`, issue #27). Por eso, cada vez que se publique el back ([4.3](#43-publicar-el-back-en-cloud-run) o [sección 11](#11-despliegue-continuo)) y antes de ejecutar un comando de administración, hay que dar al job la misma imagen que el servicio:
 
 ```bash
 IMAGE="$(gcloud run services describe turnix-dev-back --region europe-southwest1 \
@@ -363,7 +363,17 @@ gcloud run jobs update turnix-dev-back-admin --image "$IMAGE" \
   --region europe-southwest1 --project turnix-dev-example
 ```
 
-Los comandos de administración se ejecutan con `gcloud run jobs execute turnix-dev-back-admin --args=...`, y su salida queda en Cloud Logging. Ejemplo completo en la [guía del primer superadministrador](first-superadmin.md#2-crear-el-superadministrador) (*Pendiente (#27)*).
+**7. Aplicar las migraciones en el job.** Tras actualizar la imagen del job (paso 6), y antes de cualquier otro comando de administración, se aplican las migraciones de la base de datos con esa misma imagen, que incluye `alembic.ini` y `alembic/`:
+
+```bash
+gcloud run jobs execute turnix-dev-back-admin \
+  --region europe-southwest1 --project turnix-dev-example --wait \
+  --args="alembic,upgrade,head"
+```
+
+Es idempotente: si la base de datos ya está al día, no hace nada. Si falla, el job no reintenta (`max_retries = 0`): el error se lee en Cloud Logging, igual que la salida de cualquier comando de administración ([guía del primer superadministrador](first-superadmin.md#leer-el-enlace-en-cloud-logging)).
+
+Los comandos de administración se ejecutan con `gcloud run jobs execute turnix-dev-back-admin --args=...`, y su salida queda en Cloud Logging. La imagen no define `ENTRYPOINT`, así que el primer elemento de `--args` es el programa (`alembic` o `turnix-back`). Ejemplo completo en la [guía del primer superadministrador](first-superadmin.md#2-crear-el-superadministrador).
 
 **Vuelta atrás.** Revertir el commit del cambio y repetir `plan`/`apply`. La instancia `turnix-dev-db` **no se destruye** porque tiene `deletion_protection = true`: el `apply` que intente borrarla falla. Si de verdad se quiere retirar, se hace a mano y con aprobación explícita: antes hay que desactivar la protección. Identity Platform sigue activado en el proyecto aunque se retire su configuración de Terraform.
 
@@ -826,6 +836,6 @@ bash .github/tests/verify_back_test.sh          # verify-back.sh: /health, versi
 - Decisión de CI/CD: [ADR 0001](../adr/0001-ci-cd-github-actions-wif.md).
 - Cambio de OpenSpec de Firebase Auth, la red privada y Cloud SQL: `auth-database-infra` (en `openspec/changes/` mientras está en curso; en `openspec/changes/archive/` una vez archivado).
 - Acceso privado a la base de datos sin contraseñas: [ADR 0003](../adr/0003-acceso-privado-base-de-datos.md).
-- Alta del primer superadministrador de un entorno: [`docs/guides/first-superadmin.md`](first-superadmin.md) (*Pendiente (#27)*).
+- Alta del primer superadministrador de un entorno: [`docs/guides/first-superadmin.md`](first-superadmin.md).
 - Reglas de infraestructura: [`arch/AGENTS.md`](../../arch/AGENTS.md).
 - Arquitectura de despliegue: [`docs/architecture.md`](../architecture.md).
