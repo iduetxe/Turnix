@@ -48,7 +48,7 @@ front/scripts/deploy.sh en el front. arch/ y .github/ solo los invocan.
 .github/                      ← CI/CD (responsabilidad de arch/)
 ├── workflows/
 │   ├── front-checks.yml      ← comprobaciones del front (workflow_call): única definición
-│   ├── back-checks.yml       ← comprobaciones del back (workflow_call): ruff, mypy, lint-imports (arquitectura), pytest, contrato OpenAPI; puerta de deploy-back.yml
+│   ├── back-checks.yml       ← comprobaciones del back (workflow_call): ruff, mypy, lint-imports (arquitectura), db-test del docker-compose.yml de back/ y pytest, contrato OpenAPI; puerta de deploy-back.yml
 │   ├── ci.yml                ← PRs contra develop y main: jobs front, back y workflows; nunca despliega
 │   ├── deploy-front.yml      ← push a main + workflow_dispatch: checks → deploy en dev (BACK_API_URL → VITE_API_BASE_URL)
 │   └── deploy-back.yml       ← push a main + workflow_dispatch: back-checks → back/scripts/back-version.sh → back/scripts/deploy-back.sh → verify-back.sh

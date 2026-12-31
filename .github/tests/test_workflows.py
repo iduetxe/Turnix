@@ -226,6 +226,19 @@ class BackChecksTest(unittest.TestCase):
         self.assertLess(mypy_idx, idx)
         self.assertLess(idx, pytest_idx)
 
+    def test_starts_versioned_test_database_before_pytest(self):
+        """Tarea 4.2 de back-auth-users: db-test del docker-compose.yml de back/ antes de pytest."""
+        cmd = "docker compose up -d --wait db-test"
+        idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == cmd)
+        self.assertGreaterEqual(idx, 0, f"falta el paso '{cmd}'")
+        self.assertNotIn("working-directory", steps(self.job)[idx],
+                         "usa el working-directory back/ del job (compose versionado)")
+        sync_idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == "uv sync --frozen")
+        pytest_idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == "uv run pytest")
+        self.assertLess(sync_idx, idx)
+        self.assertLess(idx, pytest_idx)
+        self.assertNotIn("services", self.job, "la BD sale del compose versionado, no de services:")
+
     def test_checkout_without_persisted_credentials(self):
         idx = step_index(self.job, lambda s: str(s.get("uses", "")).startswith("actions/checkout@"))
         self.assertGreaterEqual(idx, 0, "falta actions/checkout")
