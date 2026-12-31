@@ -38,6 +38,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/me': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Datos del usuario autenticado
+     * @description Devuelve el nombre, el email y si es superadministrador del usuario autenticado, tal como están guardados en la base de datos del back.
+     */
+    get: operations['getMe'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -49,6 +69,18 @@ export interface components {
        * @constant
        */
       status: 'ok';
+    };
+    /**
+     * MeResponse
+     * @description `GET /api/v1/me`: data of the authenticated user stored in the back.
+     */
+    MeResponse: {
+      /** Name */
+      name: string;
+      /** Email */
+      email: string;
+      /** Is Super Admin */
+      is_super_admin: boolean;
     };
     /** PingResponse */
     PingResponse: {
@@ -105,6 +137,68 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['PingResponse'];
+        };
+      };
+    };
+  };
+  getMe: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MeResponse'];
+        };
+      };
+      /** @description No autenticado */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': {
+            /**
+             * Type
+             * @default about:blank
+             */
+            type: string;
+            /** Title */
+            title: string;
+            /** Status */
+            status: number;
+            /** Detail */
+            detail?: string | null;
+          };
+        };
+      };
+      /** @description Acceso denegado */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': {
+            /**
+             * Type
+             * @default about:blank
+             */
+            type: string;
+            /** Title */
+            title: string;
+            /** Status */
+            status: number;
+            /** Detail */
+            detail?: string | null;
+          };
         };
       };
     };
