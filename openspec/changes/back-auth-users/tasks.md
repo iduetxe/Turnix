@@ -31,6 +31,8 @@
 
 - [x] 4.1 Test: ampliar `.github/tests/test_workflows.py` para exigir en `back-checks.yml` un paso que ejecuta `uv run lint-imports`, después de `mypy` y antes de `pytest`. RED con `uv run --with pytest --with pyyaml pytest .github/tests/test_workflows.py` (o el comando que documente `arch/AGENTS.md`) → añadir el paso «Arquitectura (import-linter)» (design D10) → GREEN, y `actionlint` limpio si está disponible. — test: .github/tests/test_workflows.py (test_architecture_step_between_mypy_and_pytest; 49 OK); actionlint limpio; arch/AGENTS.md actualizado
 
+- [ ] 4.2 (Añadida al ver el CI de la PR) PostgreSQL para los tests de integración del back en CI: test en `.github/tests/test_workflows.py` que exige en `back-checks.yml` un paso que levanta `db-test` con el `back/docker-compose.yml` versionado (`docker compose up -d --wait db-test`) antes del paso de `pytest` → RED → añadir el paso → GREEN y `actionlint` limpio. Verificación final: el check `back` de la PR en verde.
+
 ## 5. back — Persistencia y normalización (depende de 2.1) — specs `api-auth`
 
 - [x] 5.1 Dependencias `sqlalchemy`, `alembic`, `pg8000`, `cloud-sql-python-connector`, `firebase-admin`, `pydantic[email]` (design D12) y `uv lock`. Verificación: `uv sync --frozen` y `uv run pytest` en verde. — verificado: uv sync --frozen; pytest en verde
