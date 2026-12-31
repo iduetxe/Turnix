@@ -79,7 +79,7 @@ Los `#checkov:skip` que queden se justifican en línea. El back debe usar `postg
 
 ### D5. Privilegios SQL iniciales: un paso manual único
 Un usuario IAM se crea sin privilegios sobre los objetos. En PostgreSQL 15+ el esquema `public` pertenece a `pg_database_owner`, así que hacen falta dos concesiones una sola vez:
-- **Back**: la propiedad de la BD `turnix`, para que sus migraciones creen el esquema (`ALTER DATABASE turnix OWNER TO "turnix-dev-back@<proyecto>.iam"`).
+- **Back**: la propiedad de la BD `turnix`, para que sus migraciones creen el esquema (`ALTER DATABASE turnix OWNER TO "turnix-dev-back@<proyecto>.iam"`). Como `postgres` no es miembro de ese rol, antes se le añade (`GRANT "<rol>" TO postgres`) y después se le retira (comprobado en dev).
 - **Personas**: lectura (`GRANT pg_read_all_data TO "<email>"`), y escritura solo si se pide.
 
 Las hace el humano desde Cloud SQL Studio, entrando con el usuario `postgres`:
