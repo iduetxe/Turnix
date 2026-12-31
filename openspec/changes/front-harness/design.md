@@ -59,7 +59,7 @@ Los paquetes externos (React, react-i18next…) no son capas. Su uso lo restring
 ### D2. Fronteras con `eslint-plugin-boundaries`
 
 Cada capa es un *element type* del plugin, con su patrón de ruta. `features` se captura por nombre (`features/*`), de modo que la regla distingue «misma» de «otra» funcionalidad. Se activan:
-- `boundaries/element-types` en `error`, con la matriz de D1;
+- `boundaries/dependencies` en `error`, con la matriz de D1;
 - `boundaries/no-unknown-files` en `error`, para ficheros fuera de las capas;
 - `boundaries/no-private` no se activa.
 
@@ -212,3 +212,20 @@ Alternativa considerada: ejecutar `typecheck` en el hook. Se descarta porque tar
 ## Migration Plan
 
 Sin migración de datos. El cambio se integra con la PR. Los desarrolladores ejecutan `pnpm install` en `front/` tras el merge. La vuelta atrás es revertir la PR.
+
+## Desviaciones durante la implementación
+
+Ajustes respecto a las decisiones anteriores, necesarios para las versiones instaladas. No cambian el comportamiento especificado:
+
+- **D2**:
+  - En `eslint-plugin-boundaries` 7.4, `boundaries/element-types` está obsoleta; se usa su sustituta, `boundaries/dependencies`, con la misma matriz.
+  - El plugin necesita un resolver para `.ts` y para el alias `@/`. Se añade `front/eslint-import-resolver.ts` (~40 líneas) en lugar de la dependencia `eslint-import-resolver-typescript`.
+  - Los tests y `test/` se modelan como categoría «test» del plugin en lugar de como *element type* propio, con los mismos permisos.
+- **D3**:
+  - `console` se prohíbe con `no-restricted-globals` en lugar de `no-console`, para dar el mensaje en español.
+  - El mensaje de `@typescript-eslint/ban-ts-comment` es fijo y en inglés.
+- **D4**: se usa `i18next/no-literal-string` en modo `jsx-only`, limitado a los atributos `aria-label`, `title`, `placeholder` y `alt`, porque `jsx-text-only` ignora todos los atributos. `className` y `role` no se marcan.
+- **D5**: `lint` es `eslint . && pnpm format:check && pnpm check:api`. `format:check` envuelve `prettier --check` y añade el aviso «ejecuta pnpm format».
+- **D7**: se usa `BrowserRouter` con un componente compartido `AppRoutes` (en `app/AppRouter.tsx` y `app/AppRoutes.tsx`) en lugar de `createBrowserRouter`, para que los tests reutilicen las mismas rutas bajo `MemoryRouter`. Se fija `react-router@^7`, porque la v8 exige React 19.
+- **D8**: en MSW 3, la opción `onUnhandledRequest` pasa a llamarse `onUnhandledFrame: 'error'`.
+- **D6, pendiente de vigilar**: `openapi-typescript` 7.13 está en modo mantenimiento y declara como *peer* TypeScript 5, mientras el front usa TS 6. Hoy genera correctamente. Si deja de hacerlo, se revisará la herramienta en otro cambio.

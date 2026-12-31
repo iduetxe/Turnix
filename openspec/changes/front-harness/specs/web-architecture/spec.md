@@ -20,7 +20,7 @@ El código de `front/src/` SHALL organizarse solo en las capas `app/`, `api/`, `
 - **THEN** no se reporta ningún error de estructura para ese fichero
 
 ### Requirement: Fronteras entre capas
-Cada capa SHALL importar solo de las capas permitidas: `app` de todas menos `test`; `features/X` de su propia funcionalidad, `api`, `auth`, `components`, `i18n` y `lib`; `auth` de `api`, `i18n` y `lib`; `components` de `components`, `i18n` y `lib`; `api` de `api` y `lib`; `i18n` de `i18n`; `lib` de `lib`. Solo los tests y `test/` MAY importar de `test/`. Cualquier otra importación MUST hacer fallar `pnpm lint`.
+Cada capa SHALL importar solo de las capas permitidas: `app` de todas menos `test`; `features/X` de su propia funcionalidad, `api`, `auth`, `components`, `i18n` y `lib`; `auth` de `auth`, `api`, `i18n` y `lib`; `components` de `components`, `i18n` y `lib`; `api` de `api` y `lib`; `i18n` de `i18n`; `lib` de `lib`. Solo los tests y `test/` MAY importar de `test/`. Cualquier otra importación MUST hacer fallar `pnpm lint`.
 
 #### Scenario: Una funcionalidad importa de otra
 - **GIVEN** `features/requests/RequestForm.tsx` importa de `features/roster-editor/RosterGrid.tsx`
@@ -122,7 +122,7 @@ Un comentario `eslint-disable*` MUST incluir una justificación tras `--`, y las
 - **THEN** termina con error que exige una justificación
 
 #### Scenario: Desactivar una regla de arquitectura
-- **GIVEN** un fichero con `// eslint-disable-next-line boundaries/element-types -- lo necesito` delante de una importación entre funcionalidades
+- **GIVEN** un fichero con `// eslint-disable-next-line boundaries/dependencies -- lo necesito` delante de una importación entre funcionalidades
 - **WHEN** se ejecuta `pnpm lint`
 - **THEN** termina con error que indica que esa regla no puede desactivarse
 
