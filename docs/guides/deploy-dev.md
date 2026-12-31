@@ -297,7 +297,7 @@ Si algo no cuadra, no se aplica. La creación de la instancia de Cloud SQL tarda
      --project turnix-dev-example --prompt-for-password
    ```
 
-   Úsala solo para este paso. **No la guardes** en ningún fichero versionado ni la compartas en issues, PRs o chats.
+   Úsala solo para este paso. **No la guardes** en ningún fichero versionado ni la compartas en issues, PRs o chats. Al terminar se inutiliza (punto 7).
 2. En la consola: *Cloud SQL* → `turnix-dev-db` → *Cloud SQL Studio*. Entra en la base de datos `turnix` con el usuario integrado `postgres` y esa contraseña.
 3. Da la propiedad de la BD al back, con su usuario IAM (`turnix-dev-back@<proyecto>.iam`). `postgres` no es miembro de ese rol y PostgreSQL exige serlo para transferirle la propiedad (si no, falla con `must be able to SET ROLE`), así que se le añade al rol, se transfiere y se le retira:
 
@@ -326,6 +326,14 @@ Si algo no cuadra, no se aplica. La creación de la instancia de Cloud SQL tarda
    ```
 
    Revoca también cualquier otro `GRANT` que se le hubiera dado. Después, quítala de `envs/dev/terraform.tfvars` y repite `plan`/`apply`.
+7. **Al terminar, inutiliza la contraseña de `postgres`.** Cloud SQL no permite dejar al usuario integrado sin contraseña ni conviene borrarlo, así que se sustituye por una aleatoria que nadie conoce:
+
+   ```bash
+   gcloud sql users set-password postgres --instance=turnix-dev-db \
+     --project turnix-dev-example --password="$(openssl rand -base64 32)"
+   ```
+
+   El valor se genera al vuelo y no se guarda (en el historial de la shell queda `$(openssl ...)`, no el valor). Cuando haga falta otra vez `postgres` (puntos 5 y 6), se fija una contraseña nueva con `--prompt-for-password` como en el punto 1, se hace el cambio y se vuelve a inutilizar con este comando.
 
 **4. Comprobar que el registro público está desactivado.** Usa la *clave de API web* del proyecto (consola de Firebase → *Configuración del proyecto* → *General*). Es pública, pero no la versiones. Un intento de alta directa contra Firebase debe fallar:
 
@@ -344,7 +352,7 @@ La respuesta debe ser un error con `"message": "ADMIN_ONLY_OPERATION"`. Si en su
 SELECT 1;
 ```
 
-Debe obtener el resultado sin introducir ninguna contraseña. Desde ese momento, `postgres` no se usa para nada más. Cloud SQL Studio funciona con la instancia de solo IP privada (acceso privado a servicios): comprobado en `dev` tras el primer `apply` del cambio `auth-database-infra`.
+Debe obtener el resultado sin introducir ninguna contraseña. Desde ese momento, `postgres` no se usa para nada más (su contraseña queda inutilizada, punto 7 del paso 3). Cloud SQL Studio funciona con la instancia de solo IP privada (acceso privado a servicios): comprobado en `dev` tras el primer `apply` del cambio `auth-database-infra`.
 
 **6. Actualizar la imagen del job de administración.** Terraform ignora la imagen del job, igual que la del servicio. El pipeline del back aún no la actualiza (se abordará en #27 u otra issue). Por eso, cada vez que se publique el back ([4.3](#43-publicar-el-back-en-cloud-run) o [sección 11](#11-despliegue-continuo)) y antes de ejecutar un comando de administración, hay que dar al job la misma imagen que el servicio:
 
