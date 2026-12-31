@@ -13,13 +13,15 @@
 
 | Capa | Servicio GCP | Rol en Turnix |
 |---|---|---|
-| Base de datos | **Cloud SQL para PostgreSQL** | Datos multi-tenant, relaciones N:M (trabajadores–perfiles, perfiles–puestos), cuadrantes y saldos anuales. Solo IP privada. |
+| Base de datos | **Cloud SQL para PostgreSQL 17** | Datos multi-tenant, relaciones N:M (trabajadores–perfiles, perfiles–puestos), cuadrantes y saldos anuales. Instancia `turnix-<entorno>-db` con la base de datos `turnix`, solo IP privada y autenticación IAM sin contraseñas (ver §4 y [ADR 0003](adr/0003-acceso-privado-base-de-datos.md)). |
+| Red privada | **VPC** con acceso privado a servicios | `turnix-<entorno>-vpc` con la subred `turnix-<entorno>-run` para la salida de Cloud Run (Direct VPC egress) y el rango de acceso privado a servicios de Cloud SQL. |
 | Backend API | **Cloud Run (service)** | API REST en Python (FastAPI): configuración, periodos, peticiones, validación en tiempo real del editor manual, publicación, exportación PDF / Excel / CSV / ICS y orquestación del solver. |
+| Administración del back | **Cloud Run (job)** | `turnix-<entorno>-back-admin`: misma identidad, red y configuración de BD que el back, para que un operador ejecute comandos del back contra la BD privada con `gcloud run jobs execute` (ver §4). |
 | Motor de cálculo | **Cloud Run (service, privado)** | Microservicio Python + OR-Tools CP-SAT dedicado en exclusiva a resolver cuadrantes. Una petición por instancia. |
 | Cola asíncrona | **Cloud Tasks** | Desacopla el back del solver; reintentos y control de concurrencia de los cálculos. |
 | Frontend web | **Firebase Hosting** | SPA responsive (React.js + TypeScript + Tailwind CSS + Radix UI), estáticos con CDN global. |
 | Autenticación | **Firebase Auth / Identity Platform** | Solo identidad de usuarios (uid y email), con email y contraseña y sin autorregistro. Los roles (Superadministrador / Administrador / Trabajador) y la pertenencia a cada Servicio los gestiona el back en su base de datos (ver §4 y [ADR 0002](adr/0002-autorizacion-bd-servicio-en-ruta.md)). |
-| Secretos | **Secret Manager** | Credenciales de BD y demás secretos inyectados como variables de entorno en Cloud Run. |
+| Secretos | **Secret Manager** | Secretos de la aplicación inyectados como variables de entorno en Cloud Run cuando los haya. No guarda credenciales de BD: el back se autentica en Cloud SQL con IAM y no existe ninguna contraseña de BD ([ADR 0003](adr/0003-acceso-privado-base-de-datos.md)). |
 | Imágenes | **Artifact Registry** | Imágenes de contenedor de `back` y `solver`. |
 | Observabilidad | **Cloud Logging / Monitoring** | Logs estructurados, métricas y alertas (p. ej. tiempos del solver frente al SLA). |
 | CI/CD | **GitHub Actions + Workload Identity Federation** | Comprobaciones en cada Pull Request y despliegue automático y verificado desde `main`, sin claves de larga duración (ver §7, §4 y [ADR 0001](adr/0001-ci-cd-github-actions-wif.md)). Despliega el front (Firebase Hosting) y el back (Cloud Run) con workflows independientes; el `solver` aún no. |
@@ -60,7 +62,13 @@ sequenceDiagram
   - Fuera de `/api/v1/services/{service_id}` solo hay rutas sin tenant: `GET /api/v1/me`, el alta de Servicios y `/internal/*`, además de las públicas `GET /health` y `GET /api/v1/ping`.
 - **Sin autorregistro:** las cuentas las crea solo el back con el Admin SDK de Firebase; el registro público está desactivado en Firebase y el front no ofrece registro. El primer superadministrador de cada entorno se crea con un comando del back ([guía](guides/first-superadmin.md), *Pendiente (#27)*).
 - El solver solo acepta invocaciones de la service account de Cloud Tasks; los endpoints `/internal/*` del back solo aceptan la service account del solver.
-- Cloud SQL sin IP pública; acceso desde Cloud Run por conector / VPC.
+- **Base de datos privada y sin contraseñas** ([ADR 0003](adr/0003-acceso-privado-base-de-datos.md)):
+  - Cloud SQL (`turnix-<entorno>-db`, PostgreSQL 17) no tiene IP pública y solo acepta conexiones cifradas. El servicio del back y su job de administración salen a la VPC del entorno con **Direct VPC egress** (`PRIVATE_RANGES_ONLY`, sin conector de VPC) y se conectan con el **Cloud SQL Python Connector** por IP privada y **autenticación IAM**: el usuario de la BD es la propia service account del back (`turnix-<entorno>-back@<proyecto>.iam`).
+  - El back recibe en claro `DB_INSTANCE_CONNECTION_NAME` (`<proyecto>:<región>:turnix-<entorno>-db`), `DB_NAME` (`turnix`) y `DB_USER` (su usuario IAM). No existe ninguna contraseña de BD, ni en Secret Manager ni en el estado de Terraform.
+  - La service account de ejecución del back `turnix-<entorno>-back` tiene exactamente tres roles de proyecto: `roles/cloudsql.client` y `roles/cloudsql.instanceUser` (conexión con autenticación IAM) y `roles/firebaseauth.admin` (crear cuentas y enlaces de contraseña con el Admin SDK). Verificar ID tokens no necesita permisos.
+  - El solver y las service accounts de despliegue no tienen acceso a Cloud SQL.
+  - Los comandos de administración del back (p. ej. el alta del primer superadministrador) se ejecutan en el job `turnix-<entorno>-back-admin`, dentro de la VPC y con la identidad del back; su salida queda en Cloud Logging. Nadie se conecta a la BD desde su equipo.
+  - Las personas autorizadas (variable `db_studio_users` del entorno, con los emails fuera del repositorio) consultan la BD con **Cloud SQL Studio** desde la consola, con su propio usuario IAM (`roles/cloudsql.studioUser` y `roles/cloudsql.instanceUser`), sin VM, túneles ni contraseñas. Pasos iniciales en la [guía de despliegue en `dev`](guides/deploy-dev.md#44-autenticación-y-base-de-datos-pasos-manuales).
 - Ningún secreto en el repositorio ni en el estado de Terraform en claro.
 - **Identidad de despliegue sin claves:** GitHub Actions se autentica en Google Cloud con Workload Identity Federation (OIDC), sin claves de service account ni secretos de larga duración. El proveedor de identidad solo acepta tokens del repositorio identificado por su **id numérico** (no por su nombre) y de la rama `refs/heads/main`; solo ese repositorio puede suplantar las service accounts de despliegue, una por componente:
   - `turnix-<entorno>-front-deploy` (front): únicamente `roles/firebasehosting.admin` y `roles/serviceusage.serviceUsageConsumer` a nivel de proyecto y ningún rol primitivo.
