@@ -13,5 +13,69 @@
     "title": "Página no encontrada",
     "description": "La dirección que has abierto no existe.",
     "backHome": "Volver al inicio"
+  },
+  "form": {
+    "required": "obligatorio"
+  },
+  "layout": {
+    "logoAlt": "Turnix"
+  },
+  "uiCatalog": {
+    "title": "Catálogo de componentes",
+    "intro": "Paleta y componentes base de Turnix en todos sus estados. Esta página solo existe fuera de producción.",
+    "palette": {
+      "title": "Paleta",
+      "turnixBlue": "Azul Turnix",
+      "mint": "Verde Menta",
+      "lavender": "Lavanda Suave",
+      "coral": "Coral Claro",
+      "cream": "Crema Cálido",
+      "neutralGray": "Gris Neutro",
+      "abyss": "Azul Abisal"
+    },
+    "input": {
+      "title": "Campos de texto",
+      "normal": "Nombre del servicio",
+      "hint": "Nombre corto",
+      "hintText": "Se muestra en la vista móvil",
+      "error": "Correo electrónico",
+      "errorText": "Escribe un correo electrónico válido",
+      "required": "Nombre de contacto",
+      "disabled": "Identificador del servicio",
+      "disabledValue": "urgencias-01"
+    },
+    "select": {
+      "title": "Selectores",
+      "normal": "Temporada",
+      "hint": "Temporada de verano",
+      "hintText": "Afecta a la dotación de fin de semana",
+      "error": "Temporada de Navidad",
+      "errorText": "Elige la temporada que se aplica",
+      "required": "Temporada de Semana Santa",
+      "disabled": "Temporada del periodo publicado",
+      "normalActivity": "Actividad normal",
+      "lowActivity": "Baja actividad"
+    },
+    "textarea": {
+      "title": "Áreas de texto",
+      "normal": "Comentario",
+      "hint": "Observaciones",
+      "hintText": "Opcional: lo verá quien revise la petición",
+      "error": "Motivo",
+      "errorText": "Indica el motivo de la petición",
+      "required": "Descripción de la petición",
+      "disabled": "Notas del cuadrante publicado"
+    },
+    "buttons": {
+      "title": "Botones",
+      "medium": "Tamaño mediano (md)",
+      "small": "Tamaño pequeño (sm)",
+      "disabledTitle": "Deshabilitado",
+      "primary": "Guardar",
+      "secondary": "Generar cuadrante",
+      "outline": "Exportar",
+      "danger": "Eliminar",
+      "disabled": "Publicar"
+    }
   }
 }

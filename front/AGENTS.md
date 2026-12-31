@@ -25,7 +25,7 @@ Todo el código es `.ts` / `.tsx`; no se admite JavaScript. Gestor de paquetes: 
 | Vitest + Testing Library + MSW + cobertura v8                | Instalado                                                                      |
 | Playwright + `@axe-core/playwright`                          | Instalado                                                                      |
 | Firebase Auth (SDK web)                                      | Pendiente: issue #28 (`src/auth/`)                                             |
-| Radix UI (primitivas accesibles)                             | Se instala con la primera funcionalidad que lo use                             |
+| Radix UI (primitivas accesibles)                             | Pendiente: los componentes base usan controles nativos; se instala con la primera funcionalidad que necesite diálogos, desplegables propios o pestañas |
 | react-hook-form + zod (formularios)                          | Se instala con la primera funcionalidad que lo use                             |
 | date-fns (fechas, zona `Europe/Madrid`)                      | Se instala con la primera funcionalidad que lo use                             |
 
@@ -37,14 +37,15 @@ Una dependencia nueva se justifica en el `design.md` del cambio (vigilar el bund
 front/
 ├── package.json · vite.config.ts · eslint.config.ts · eslint-import-resolver.ts · playwright.config.ts
 ├── firebase.json             ← Hosting (rewrites SPA, cabeceras)
+├── public/                   ← estáticos servidos tal cual (favicon.svg)
 ├── scripts/                  ← deploy.sh, check-api.ts, check-bundle-size.ts (+ sus tests)
 ├── src/
 │   ├── main.tsx              ← arranque: <AppProviders><AppRouter/></AppProviders>
-│   ├── app/                  ← router (AppRouter, AppRoutes), providers, layout (App), NotFoundPage, createQueryClient
+│   ├── app/                  ← router (AppRouter, AppRoutes), providers, layout (App + AppHeader), assets/ (logo), NotFoundPage, createQueryClient
 │   ├── api/                  ← schema.gen.ts (generado), client.ts y un hook de TanStack Query por operación (ping.ts)
 │   ├── auth/                 ← reservado para #28 (Firebase Auth, sesión, guardas de ruta)
-│   ├── features/<nombre>/    ← una carpeta por funcionalidad (hoy: home/ con HomePage y ApiStatus)
-│   ├── components/           ← UI reutilizable sin dominio ni datos
+│   ├── features/<nombre>/    ← una carpeta por funcionalidad (hoy: home/ con HomePage y ApiStatus; ui-catalog/ con el catálogo)
+│   ├── components/           ← UI reutilizable sin dominio ni datos (Button, Input, Select, Textarea, Field)
 │   ├── i18n/                 ← es.json, inicialización y tipos de las claves (i18next.d.ts)
 │   ├── lib/                  ← utilidades puras (config, fechas, formato)
 │   └── test/                 ← renderWithProviders, servidor MSW y handlers
@@ -100,7 +101,8 @@ Cada regla falla en un comando concreto. El `pre-commit` ejecuta `pnpm lint` y `
 | Tests unitarios sin red real                                                                   | test (MSW con `onUnhandledFrame: 'error'`)                      | `src/test/msw/server.test.ts`                     |
 | Cobertura ≥ 80 % (líneas, ramas, funciones, sentencias) de `src/`                              | test (`vitest run --coverage`)                                  | el propio umbral de `vite.config.ts`              |
 | JS inicial ≤ 250 kB gzip                                                                       | build (`scripts/check-bundle-size.ts`)                          | `scripts/check-bundle-size.test.ts`               |
-| Accesibilidad WCAG 2.1 AA de las vistas                                                        | test:e2e (axe a 375 y 1280 px)                                  | `tests/e2e/home.spec.ts`                          |
+| Accesibilidad WCAG 2.1 AA de las vistas                                                        | test:e2e (axe a 375 y 1280 px)                                  | `tests/e2e/home.spec.ts`, `tests/e2e/ui-catalog.spec.ts` |
+| Contraste WCAG de los tokens de color (texto 4,5:1; bordes y foco 3:1)                         | test (`src/app/theme.test.ts`)                                  | el propio test                                    |
 | Un componente por fichero; nombres del glosario; uniones discriminadas para estados; UX y textos claros | **revisión humana**                                    | —                                                 |
 | El front no es autoridad (la validación definitiva es del back); guardas de ruta solo como UX  | **revisión humana**                                             | —                                                 |
 
@@ -125,6 +127,10 @@ Las reglas de ESLint tienen mensajes en español que nombran la alternativa. Si 
 
 ## UX y diseño
 
+- **Tokens de Turnix:** la paleta de la guía de diseño «Turnix — Gestor de Cuadrantes y Guardias» (pestaña «Catálogo UI & Pantone», `https://sites.google.com/kuorum.org/turnix-layout-guide/full-page-embed`) está declarada en `@theme` de [`src/index.css`](src/index.css), que es la fuente de verdad de los tokens (requisitos en [`web-ui-components`](../openspec/specs/web-ui-components/spec.md)). Tailwind genera sus utilidades: `abyss` (Azul Abisal, texto y botón principal), `turnix-blue` (+ `-hover`, `-border`), `neutral-gray` (fondo de página), `mint`, `lavender`, `coral`, `cream` (con `-border` / `-ink`), `danger` (+ `-border`), `control-border` y `muted-ink`. Se usan siempre estos tokens: **no** se pintan colores sueltos (`slate-*`, `blue-*`, hex arbitrarios). `src/app/theme.test.ts` comprueba los colores de la guía y el contraste WCAG de cada par texto/fondo (4,5:1) y borde/foco (3:1); un token nuevo que se use como texto o borde se añade a esa tabla.
+- **Componentes base (`src/components/`):** `Button` (`variant`: `primary` · `secondary` · `outline` · `danger`; `size`: `sm` · `md`; `type="button"` por defecto), `Input`, `Select` (nativo) y `Textarea`, que aceptan las props nativas y reenvían `ref`, y `Field`, que pinta etiqueta, «(obligatorio)», ayuda y error y entrega al control `id`, `required`, `aria-invalid` y `aria-describedby` (`<Field label=…>{(control) => <Input {...control} />}</Field>`). Los formularios y botones de las funcionalidades usan estos componentes en lugar de controles sueltos; el error se marca con `aria-invalid`, nunca solo con color.
+- **Layout:** `App` pinta la cabecera común (`AppHeader`, logo centrado que enlaza a la portada) y un único `<main>`; las páginas no declaran su propio `<main>` ni `<header>`.
+- **Catálogo `/catalogo-ui`:** muestra la paleta y cada componente en todos sus estados; solo existe fuera de producción (`isUiCatalogEnabled()` en `src/lib/config.ts`). Al crear o cambiar un componente base, se añade al catálogo y se revisa allí a 375 y 1280 px (`tests/e2e/ui-catalog.spec.ts` pasa axe).
 - **Mobile-first** para las vistas de Trabajador; el editor de cuadrantes está optimizado para escritorio pero no se rompe en móvil.
 - Usuarios no técnicos: lenguaje claro, sin jerga técnica, confirmaciones antes de acciones irreversibles (publicar).
 - Los diagnósticos del solver y las violaciones de reglas duras se muestran tal y como los explica el back, señalando el día y el puesto afectados.

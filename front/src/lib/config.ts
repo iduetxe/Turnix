@@ -17,3 +17,8 @@ export function getApiBaseUrl(): string {
   const baseUrl = value !== undefined && value !== '' ? value : DEFAULT_API_BASE_URL;
   return baseUrl.replace(/\/+$/, '');
 }
+
+/** El catálogo de componentes (`/catalogo-ui`) solo existe fuera de producción. */
+export function isUiCatalogEnabled(): boolean {
+  return getAppEnv() !== 'prod';
+}

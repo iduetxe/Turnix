@@ -1,1 +1,45 @@
 @import 'tailwindcss';
+
+/*
+ * Tokens de Turnix (guía «Catálogo UI & Pantone»; ver openspec ui-base-components, design D1 y D2).
+ * Cada --color-* genera sus utilidades de Tailwind (bg-abyss, text-muted-ink, border-control-border…).
+ * Los contrastes de estos valores los comprueba src/app/theme.test.ts.
+ */
+@theme {
+  /* Azul Abisal · PANTONE 534 C: texto, botón primary y anillo de foco. */
+  --color-abyss: #1e2d4a;
+  /* Azul Turnix · PANTONE 656 C: botón secondary y opción seleccionada. */
+  --color-turnix-blue: #e3edf7;
+  --color-turnix-blue-hover: #d3e4f4;
+  --color-turnix-blue-border: #bdd4eb;
+  /* Gris Neutro · Cool Gray 1 C: fondo de página, hover de outline y control deshabilitado. */
+  --color-neutral-gray: #f4f6f9;
+  /* Verde Menta · PANTONE 565 C: estados «activo». */
+  --color-mint: #d5ede2;
+  --color-mint-border: #a9dbc5;
+  --color-mint-ink: #1b4d3e;
+  /* Lavanda Suave · PANTONE 5305 C: planta y consultas. */
+  --color-lavender: #e5e0f2;
+  --color-lavender-border: #c9bee6;
+  --color-lavender-ink: #3b2e5a;
+  /* Coral Claro · PANTONE 719 C: guardias. */
+  --color-coral: #ffe8dc;
+  --color-coral-border: #f5c6ae;
+  --color-coral-ink: #7a351e;
+  /* Crema Cálido · PANTONE 7499 C: alertas. */
+  --color-cream: #fff8e7;
+  --color-cream-border: #f0d999;
+  /* Terracota del prototipo: texto de error y botón danger. */
+  --color-danger: #7a351e;
+  --color-danger-border: #c9643b;
+  /* Borde de los controles (slate-500, 4,76:1 sobre blanco; WCAG 1.4.11). */
+  --color-control-border: #64748b;
+  /* Texto de ayuda (slate-600). */
+  --color-muted-ink: #475569;
+}
+
+@layer base {
+  body {
+    @apply bg-neutral-gray text-abyss;
+  }
+}
