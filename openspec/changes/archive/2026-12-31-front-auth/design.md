@@ -69,6 +69,14 @@ Persistencia por defecto del SDK (`browserLocalPersistence`, IndexedDB), gestion
 En `arch/modules/hosting/` (ya posee `google_firebase_project`): `google_firebase_web_app` (`display_name = var.site_id`, `deletion_policy = "ABANDON"` para no borrar la app ni invalidar su API key si se destruye el recurso por error) y `data "google_firebase_web_app_config"`; salidas `web_app_id`, `firebase_api_key` (`sensitive = true`) y `firebase_auth_domain`. `envs/dev` reexpone `firebase_api_key` y `firebase_auth_domain` con la descripción de la variable de GitHub correspondiente. El humano las copia al entorno `dev` de GitHub con `terraform output -raw`. La API key web de Firebase es un identificador público (va en el bundle); se marca `sensitive` solo para no imprimirla en planes y registros, y se guarda como *variable* (no secreto) de GitHub.
 `deploy-front.yml` añade `FIREBASE_API_KEY` y `FIREBASE_AUTH_DOMAIN` a la comprobación de variables previa a la autenticación y pasa `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN` y `VITE_FIREBASE_PROJECT_ID=$GCP_PROJECT_ID` al paso de publicación. `front/scripts/deploy.sh` comprueba esas tres variables antes de construir.
 
+### D12. Arranque local en un comando (`arch/scripts/dev-local.sh`)
+Para la prueba manual (tarea 4.2) y el desarrollo diario, un script de la raíz de herramientas del repo (como `create-release.sh`, propiedad de `arch/`) levanta Postgres, migraciones, emulador de Firebase Auth, superadministrador local, back y front. Decisiones:
+- **Postgres propio en el puerto 5434** (`turnix-local-db`, configurable), no el `db` de `back/docker-compose.yml`, que fija el 5432 y choca con otros Postgres locales habituales.
+- **Configuración del emulador generada** en el directorio de estado (`${XDG_STATE_HOME:-$HOME/.local/state}/turnix-local`, fuera del repo, sin tocar `.gitignore`), con `--import`/`--export-on-exit` para que las cuentas y contraseñas sobrevivan entre arranques.
+- **Superadministrador idempotente**: solo se llama a `create-superadmin` si `admin@example.com` falta en la BD o en el emulador. No se versiona ninguna contraseña: o se usa el enlace que imprime el comando o se pasa `TURNIX_LOCAL_ADMIN_PASSWORD` al arrancar.
+- Proceso padre con `trap` que, con Ctrl+C, para back, front y emulador (este con SIGINT para que exporte) y el contenedor de la BD.
+- *Alternativa:* `docker compose` con todos los servicios. Descartada: el emulador y los servidores de desarrollo con recarga en caliente son más cómodos y rápidos en el host, y no hay imagen oficial del emulador.
+
 ## Risks / Trade-offs
 
 - [El bundle crece ~60 kB gzip por Firebase] → sigue muy por debajo de 250 kB; `pnpm build` lo comprueba.

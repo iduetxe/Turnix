@@ -19,6 +19,7 @@ Cubre el PRD §2 (roles: Superadministrador, Administrador, Trabajador), §6 (ap
   - Actualización de `front/AGENTS.md` y `front/README.md` (capa `auth/` ya implementada, configuración y emulador).
 - **arch/**
   - Registro de la **app web de Firebase** del entorno y salidas de su configuración pública (API key web y `authDomain`).
+  - Script `arch/scripts/dev-local.sh` que arranca todo en local (Postgres, migraciones, emulador de Firebase Auth, superadministrador `admin@example.com` si no existe, back y front), con su guía `docs/guides/local-dev.md`.
   - `deploy-front.yml` exige las variables `FIREBASE_API_KEY` y `FIREBASE_AUTH_DOMAIN` del entorno `dev` de GitHub y las pasa al build junto con el proyecto. Solo `validate`, `test` y `plan`; el `apply` y los cambios de variables de GitHub los hace el humano.
 - **docs/**
   - `docs/architecture.md` y ADR 0004: la capa `auth/` deja de estar *Pendiente*.
