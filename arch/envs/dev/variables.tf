@@ -40,3 +40,38 @@ variable "github_repository_id" {
     error_message = "github_repository_id debe ser el id numérico del repositorio (p. ej. \"123456789\"), no owner/repo."
   }
 }
+
+variable "network_run_subnet_cidr" {
+  description = "Rango CIDR de la subred turnix-dev-run para la salida Direct VPC egress de Cloud Run."
+  type        = string
+  default     = "10.10.0.0/26"
+}
+
+variable "network_private_service_cidr" {
+  description = "Rango CIDR reservado para el acceso privado a servicios (IP privada de Cloud SQL). No debe solaparse con la subred."
+  type        = string
+  default     = "10.20.0.0/20"
+}
+
+variable "db_tier" {
+  description = "Tier de la instancia de Cloud SQL de dev. db-f1-micro es el más barato (CPU compartida, sin SLA)."
+  type        = string
+  default     = "db-f1-micro"
+}
+
+variable "db_pitr_enabled" {
+  description = "Recuperación a un punto en el tiempo (PITR) de la instancia de dev. Desactivada por defecto en dev."
+  type        = bool
+  default     = false
+}
+
+variable "db_studio_users" {
+  description = "Emails de las personas que consultan la BD con Cloud SQL Studio (usuario IAM y roles cloudsql.studioUser e instanceUser). Valores reales solo en terraform.tfvars (no versionado)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for email in var.db_studio_users : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", email))])
+    error_message = "db_studio_users solo admite direcciones de email."
+  }
+}

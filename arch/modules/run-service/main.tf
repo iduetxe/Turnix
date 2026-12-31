@@ -35,6 +35,20 @@ resource "google_cloud_run_v2_service" "this" {
       max_instance_count = var.max_instance_count
     }
 
+    # Salida a la VPC con Direct VPC egress, sin conector (design D2 y D7 de
+    # auth-database-infra). Sin vpc_egress no hay bloque y el plan no cambia.
+    dynamic "vpc_access" {
+      for_each = var.vpc_egress == null ? [] : [var.vpc_egress]
+      content {
+        egress = vpc_access.value.egress
+
+        network_interfaces {
+          network    = vpc_access.value.network
+          subnetwork = vpc_access.value.subnetwork
+        }
+      }
+    }
+
     containers {
       image = var.image
 
