@@ -39,9 +39,9 @@ src/turnix_back/
 │   ├── normalization.py reglas de normalización (única definición)
 │   ├── types.py         tipos Pydantic (Email, PersonName) y de columna SQLAlchemy (EmailType, PersonNameType) sobre normalization
 │   └── logging.py       logs JSON con request_id
-├── auth/              # dependencies.py (get_current_user), exceptions.py
+├── auth/              # (futuro) autorización por Servicio: require_service_role (404/403); importa users, nunca al revés
 ├── health/            # router.py, schemas.py   (GET /health, GET /api/v1/ping)
-└── users/             # router.py, service.py, _repository.py, _models.py, schemas.py, exceptions.py, dependencies.py, cli.py
+└── users/             # router.py, service.py, _repository.py, _models.py, schemas.py, exceptions.py, dependencies.py (get_current_user), cli.py
 ```
 
 Reglas (van a `back/AGENTS.md`):
@@ -49,7 +49,7 @@ Reglas (van a `back/AGENTS.md`):
 - Ficheros de nombre fijo; los opcionales (`domain.py`, `dependencies.py`, `cli.py`, `internal_router.py`) solo si hacen falta. Un fichero que crece pasa a paquete con el mismo nombre.
 - `router`: valida con `schemas`, declara el rol, llama al `service`; no toca sesión ni `_repository`. `service`: casos de uso y transacción (commit/rollback). `_repository`: consultas, sin commit ni reglas. `domain.py`: puro. `exceptions.py` hereda de `core/errors.py`; el mapeo a HTTP es central en `main.py` (los routers no hacen `try/except`).
 - `dependencies.py` compone `sesión → _repository → service` para FastAPI; `cli.py` usa la misma composición con `core.database.session_scope()`.
-- Entre módulos solo se usa `service.py`, `schemas.py` y `exceptions.py` de otro. Los modelos se relacionan por FK y `relationship("Nombre")` en cadena.
+- Entre módulos solo se usa `service.py`, `schemas.py`, `exceptions.py` y `dependencies.py` de otro (este último, para que un router reutilice dependencias como `auth.dependencies.get_current_user`; regla general, sin excepción por módulo). Los modelos se relacionan por FK y `relationship("Nombre")` en cadena.
 - Módulos de plataforma (sin `service_id`): `users` y, en el futuro, `services`. El resto son de tenant: tablas con `service_id`, `_repository` con `service_id` obligatorio en cada método, routers bajo `/api/v1/services/{service_id}/...`.
 - Tests espejo: `tests/unit/<módulo>/test_<fichero>.py`, `tests/integration/<módulo>/test_<fichero>.py`.
 - Se corrige la mención a un «Servicio activo elegido» por el `SuperAdmin`: el Servicio va en la ruta (ADR 0002).
@@ -70,7 +70,7 @@ Configuración en `[tool.importlinter]` de `back/pyproject.toml`, `root_package 
 2. `forbidden`: `turnix_back.*.router` no importa `turnix_back.*._repository`, `turnix_back.*._models` ni `turnix_back.core.database`, con `allow_indirect_imports = true` (sin ello rompería el camino legítimo router → service → repository; `layers` no detecta saltos de capa).
 3. `forbidden`: `turnix_back.*.domain` no importa `_repository`, `_models` ni `core.database`.
 4. `private_modules` (D2).
-5. `layers` de primer nivel con `containers = turnix_back` y `exhaustive = true`: `main : cli : openapi_export` → módulos (`auth : users : health`, no independientes) → `core`. `exhaustive` obliga a declarar cada módulo nuevo: si se olvida, `lint-imports` falla (no en silencio). Garantiza que `core` no importa módulos.
+5. `layers` de primer nivel con `containers = turnix_back` y `exhaustive = true`: `main : cli : openapi_export` → módulos (`users : health`, no independientes; `auth` se añadirá con la autorización por Servicio) → `core`. `exhaustive` obliga a declarar cada módulo nuevo: si se olvida, `lint-imports` falla (no en silencio). Garantiza que `core` no importa módulos.
 6. `acyclic_siblings` sobre `turnix_back`: sin ciclos entre módulos.
 
 El agente puede ajustar la sintaxis exacta si la versión lo exige, sin relajar ninguna regla. Verificación: cada contrato se rompe a propósito con una importación temporal y se ve `BROKEN`.
@@ -107,7 +107,9 @@ La BD es la fuente de verdad del email; el back no lee el email del token para a
 
 `core/security.py`: `TokenVerifier.verify(token) -> VerifiedToken(uid)` con `firebase_admin.auth.verify_id_token` (verificación local; sin `check_revoked`, que llamaría a Firebase en cada petición: la revocación inmediata la da `is_active` en la BD). Cualquier error de verificación → `UnauthorizedError`.
 
-`auth/dependencies.py`: `get_current_user` usa `HTTPBearer(auto_error=False, scheme_name="bearerAuth")`; sin cabecera o token inválido → 401 con `WWW-Authenticate: Bearer`; uid sin fila o `is_active = false` → 403. Se aplica por endpoint (o por router de módulo), no al router `/api/v1` completo, porque `/api/v1/ping` es pública. Errores en `application/problem+json` con `title` en español.
+`users/dependencies.py`: `get_current_user` usa `HTTPBearer(auto_error=False, scheme_name="bearerAuth")`; sin cabecera o token inválido → 401 con `WWW-Authenticate: Bearer`; uid sin fila o `is_active = false` → 403. Se aplica por endpoint (o por router de módulo), no al router `/api/v1` completo, porque `/api/v1/ping` es pública. Errores en `application/problem+json` con `title` en español.
+
+**Ubicación de `get_current_user` (decisión del humano durante la implementación).** Vive en `users/dependencies.py` y el resto de módulos lo usan desde ahí (está permitido usar el `dependencies.py` de otro módulo). Ponerlo en `auth/` creaba un ciclo `users` ↔ `auth` (el router de `/me` está en `users` y la dependencia necesita consultar `users`), que rompe el contrato «Sin ciclos entre módulos». El módulo `auth/` no se crea en este cambio: llegará con la autorización por Servicio (404/403) e importará `users` sin ciclo.
 
 ### D8. Comando `create-superadmin`
 
@@ -144,6 +146,7 @@ Acordadas con el humano para que `users` nazca compatible:
 | `cloud-sql-python-connector` | Conexión privada con IAM y sin contraseña (ADR 0003). |
 | `firebase-admin` | Verificar ID tokens y gestionar cuentas (ADR 0002). |
 | `email-validator` (vía `pydantic[email]`) | Validación de formato del email (D4), estándar del ecosistema Pydantic. |
+| `firebase-admin` sin tipos | Se añade `[[tool.mypy.overrides]]` con `ignore_missing_imports` solo para `firebase_admin.*` (aceptado por el humano); el código propio sigue con `mypy --strict`. |
 | `import-linter` (dev) | Comprobación de arquitectura (D3); solo en desarrollo, hook y CI. |
 
 ## Risks / Trade-offs
