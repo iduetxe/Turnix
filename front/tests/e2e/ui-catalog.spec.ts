@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { ANA_ME, expect, mockFirebaseAuth, mockMe, mockPing, signIn, test } from './support/auth';
 
 const VIEWPORTS = [
   { name: 'móvil', width: 375, height: 812 },
@@ -9,6 +9,14 @@ const VIEWPORTS = [
 for (const viewport of VIEWPORTS) {
   test.describe(`Catálogo de componentes (${viewport.name}, ${String(viewport.width)} px)`, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height } });
+
+    // El catálogo exige sesión: se simulan Firebase Auth y el back y se inicia sesión.
+    test.beforeEach(async ({ page }) => {
+      await mockPing(page, 200, { message: 'pong', version: 'e2e' });
+      await mockFirebaseAuth(page);
+      await mockMe(page, 200, ANA_ME);
+      await signIn(page);
+    });
 
     test('carga y no tiene violaciones de accesibilidad detectables por axe', async ({ page }) => {
       await page.goto('/catalogo-ui');

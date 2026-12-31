@@ -1,28 +1,21 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { ANA_ME, expect, mockFirebaseAuth, mockMe, mockPing, signIn, test } from './support/auth';
 
 const VIEWPORTS = [
   { name: 'móvil', width: 375, height: 812 },
   { name: 'escritorio', width: 1280, height: 800 },
 ] as const;
 
-const PING_ROUTE = '**/api/v1/ping';
-const CORS_HEADERS = { 'Access-Control-Allow-Origin': '*' };
-
-/** Simula el API del back: nunca se llama al back real desde los e2e. */
-async function mockPing(page: Page, status: number, body: unknown): Promise<void> {
-  await page.unroute(PING_ROUTE);
-  await page.route(PING_ROUTE, (route) =>
-    route.fulfill({ status, headers: CORS_HEADERS, contentType: 'application/json', json: body }),
-  );
-}
-
 for (const viewport of VIEWPORTS) {
   test.describe(`Página inicial (${viewport.name}, ${String(viewport.width)} px)`, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height } });
 
+    // Todas las vistas exigen sesión: se simulan Firebase Auth y el back y se inicia sesión.
     test.beforeEach(async ({ page }) => {
       await mockPing(page, 200, { message: 'pong', version: 'e2e' });
+      await mockFirebaseAuth(page);
+      await mockMe(page, 200, ANA_ME);
+      await signIn(page);
     });
 
     test('declara el idioma español y el título Turnix', async ({ page }) => {

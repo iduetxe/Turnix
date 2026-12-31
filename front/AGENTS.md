@@ -24,33 +24,33 @@ Todo el código es `.ts` / `.tsx`; no se admite JavaScript. Gestor de paquetes: 
 | ESLint + Prettier                                            | Instalado (con `eslint-plugin-boundaries`, `eslint-plugin-i18next`, `eslint-comments`) |
 | Vitest + Testing Library + MSW + cobertura v8                | Instalado                                                                      |
 | Playwright + `@axe-core/playwright`                          | Instalado                                                                      |
-| Firebase Auth (SDK web)                                      | Pendiente: issue #28 (`src/auth/`)                                             |
+| Firebase Auth (SDK web modular: solo `firebase/app` y `firebase/auth`) | Instalado (`src/auth/firebaseAuthGateway.ts`, único fichero que lo importa)    |
 | Radix UI (primitivas accesibles)                             | Pendiente: los componentes base usan controles nativos; se instala con la primera funcionalidad que necesite diálogos, desplegables propios o pestañas |
 | react-hook-form + zod (formularios)                          | Se instala con la primera funcionalidad que lo use                             |
 | date-fns (fechas, zona `Europe/Madrid`)                      | Se instala con la primera funcionalidad que lo use                             |
 
-Una dependencia nueva se justifica en el `design.md` del cambio (vigilar el bundle: ver presupuesto).
+Una dependencia nueva se justifica en el `design.md` del cambio (vigilar el bundle: ver presupuesto). Si una dependencia trae scripts de instalación, se aprueban o deniegan explícitamente en `allowBuilds` de `pnpm-workspace.yaml` (hoy se deniegan los de `@firebase/util` y `protobufjs`, que no hacen falta en el navegador); si no, `pnpm install --frozen-lockfile` falla con `ERR_PNPM_IGNORED_BUILDS`.
 
 ## Estructura
 
 ```
 front/
-├── package.json · vite.config.ts · eslint.config.ts · eslint-import-resolver.ts · playwright.config.ts
+├── package.json · pnpm-workspace.yaml · vite.config.ts · eslint.config.ts · eslint-import-resolver.ts · playwright.config.ts
 ├── firebase.json             ← Hosting (rewrites SPA, cabeceras)
 ├── public/                   ← estáticos servidos tal cual (favicon.svg)
 ├── scripts/                  ← deploy.sh, check-api.ts, check-bundle-size.ts (+ sus tests)
 ├── src/
 │   ├── main.tsx              ← arranque: <AppProviders><AppRouter/></AppProviders>
-│   ├── app/                  ← router (AppRouter, AppRoutes), providers, layout (App + AppHeader), assets/ (logo), NotFoundPage, createQueryClient
-│   ├── api/                  ← schema.gen.ts (generado), client.ts y un hook de TanStack Query por operación (ping.ts)
-│   ├── auth/                 ← reservado para #28 (Firebase Auth, sesión, guardas de ruta)
-│   ├── features/<nombre>/    ← una carpeta por funcionalidad (hoy: home/ con HomePage y ApiStatus; ui-catalog/ con el catálogo)
+│   ├── app/                  ← router (AppRouter, AppRoutes), guarda de rutas (RequireSession), providers (AppProviders + ConfigMissingPage), layout (App + AppHeader), assets/ (logo), NotFoundPage, createQueryClient
+│   ├── api/                  ← schema.gen.ts (generado), client.ts (con configureApiAuth) y un hook de TanStack Query por operación (ping.ts, me.ts)
+│   ├── auth/                 ← sesión: AuthGateway (interfaz y errores), firebaseAuthGateway (adaptador de Firebase), AuthProvider y useSession
+│   ├── features/<nombre>/    ← una carpeta por funcionalidad (hoy: auth/ con LoginPage, ForgotPasswordPage y AccessDeniedPage; home/ con HomePage y ApiStatus; ui-catalog/ con el catálogo)
 │   ├── components/           ← UI reutilizable sin dominio ni datos (Button, Input, Select, Textarea, Field)
 │   ├── i18n/                 ← es.json, inicialización y tipos de las claves (i18next.d.ts)
-│   ├── lib/                  ← utilidades puras (config, fechas, formato)
-│   └── test/                 ← renderWithProviders, servidor MSW y handlers
+│   ├── lib/                  ← utilidades puras (config, email, fechas, formato)
+│   └── test/                 ← renderWithProviders, FakeAuthGateway, servidor MSW y handlers
 └── tests/
-    ├── e2e/                  ← Playwright
+    ├── e2e/                  ← Playwright (support/auth.ts: simulación de Firebase Auth y del back)
     └── lint/                 ← tests de las reglas de ESLint (ejecutan ESLint sobre fixtures)
 ```
 
@@ -101,7 +101,7 @@ Cada regla falla en un comando concreto. El `pre-commit` ejecuta `pnpm lint` y `
 | Tests unitarios sin red real                                                                   | test (MSW con `onUnhandledFrame: 'error'`)                      | `src/test/msw/server.test.ts`                     |
 | Cobertura ≥ 80 % (líneas, ramas, funciones, sentencias) de `src/`                              | test (`vitest run --coverage`)                                  | el propio umbral de `vite.config.ts`              |
 | JS inicial ≤ 250 kB gzip                                                                       | build (`scripts/check-bundle-size.ts`)                          | `scripts/check-bundle-size.test.ts`               |
-| Accesibilidad WCAG 2.1 AA de las vistas                                                        | test:e2e (axe a 375 y 1280 px)                                  | `tests/e2e/home.spec.ts`, `tests/e2e/ui-catalog.spec.ts` |
+| Accesibilidad WCAG 2.1 AA de las vistas                                                        | test:e2e (axe a 375 y 1280 px)                                  | `tests/e2e/home.spec.ts`, `tests/e2e/ui-catalog.spec.ts`, `tests/e2e/auth.spec.ts` |
 | Contraste WCAG de los tokens de color (texto 4,5:1; bordes y foco 3:1)                         | test (`src/app/theme.test.ts`)                                  | el propio test                                    |
 | Un componente por fichero; nombres del glosario; uniones discriminadas para estados; UX y textos claros | **revisión humana**                                    | —                                                 |
 | El front no es autoridad (la validación definitiva es del back); guardas de ruta solo como UX  | **revisión humana**                                             | —                                                 |
@@ -122,7 +122,8 @@ Las reglas de ESLint tienen mensajes en español que nombran la alternativa. Si 
 
 - `pnpm generate:api` regenera `src/api/schema.gen.ts` desde `../docs/contracts/openapi.yaml` (y lo formatea). El fichero se versiona y **no se edita a mano**.
 - **Cuando cambie `docs/contracts/openapi.yaml`, hay que ejecutar `pnpm generate:api` en una tarea de `front`**: si no, `pnpm lint` (y la CI del front) falla con un mensaje que lo pide.
-- `src/api/client.ts` crea el cliente de `openapi-fetch` con `VITE_API_BASE_URL`. Cada operación tiene su hook de TanStack Query en `src/api/<operación>.ts` (p. ej. `usePing`), que valida la forma de la respuesta.
+- `src/api/client.ts` crea el cliente de `openapi-fetch` con `VITE_API_BASE_URL`. Cada operación tiene su hook de TanStack Query en `src/api/<operación>.ts` (p. ej. `usePing`, `useMe`), que valida la forma de la respuesta.
+- **Sesión en el cliente:** `api/` no puede importar `auth/`, así que la sesión se inyecta con `configureApiAuth({ getIdToken, onUnauthorized, onForbidden })` (devuelve la función que la retira). Un middleware añade `Authorization: Bearer <ID token>` si hay token y avisa de cada `401` (la sesión se cierra y se vuelve al inicio de sesión con el aviso de caducada) y `403` («Acceso no autorizado»). Lo registra `AuthProvider` al montarse: cualquier hook nuevo de `api/` lo hereda sin hacer nada.
 - Si el contrato no encaja con lo que necesita el front, el problema está en el contrato: para y repórtalo (no se modifica `docs/contracts/` desde aquí).
 
 ## UX y diseño
@@ -136,6 +137,13 @@ Las reglas de ESLint tienen mensajes en español que nombran la alternativa. Si 
 - Los diagnósticos del solver y las violaciones de reglas duras se muestran tal y como los explica el back, señalando el día y el puesto afectados.
 - Accesibilidad **WCAG 2.1 AA**: navegación por teclado, contraste, etiquetas, no depender solo del color.
 - Estados de carga, vacío y error en todas las vistas con datos.
+
+## Sesión y rutas protegidas
+
+- `src/auth/authGateway.ts` define `AuthGateway` (`subscribe`, `signIn`, `sendPasswordReset`, `signOut`, `getIdToken`) y la unión de errores (`invalid-credentials` · `too-many-requests` · `network` · `user-disabled` · `unknown`). `src/auth/firebaseAuthGateway.ts` lo implementa con Firebase (persistencia por defecto del SDK; el código propio no toca el almacenamiento del navegador) y conecta con el emulador si hay `VITE_FIREBASE_AUTH_EMULATOR_URL`. No hay alta de cuentas en el front.
+- `AuthProvider` (montado en `AppProviders` con el gateway real, o con un doble en los tests) expone `useSession()`: `{ session, signIn, sendPasswordReset, signOut }`, con `session` `loading` · `signedOut` (con `reason: 'expired'` tras un `401`) · `signedIn` (`forbidden` tras un `403`). Al salir de una sesión iniciada vacía el `QueryClient`.
+- Rutas públicas: `/login` y `/recuperar-contrasena`. El resto cuelga de `app/RequireSession.tsx`, que lleva al inicio de sesión con la ruta pedida en el `state` del router (nunca en la URL). Las pantallas nuevas protegidas se añaden dentro de esa ruta de layout.
+- Los datos del usuario (`/api/v1/me`) se leen con `useSessionMe()` de `app/` (solo con sesión iniciada y sin `403`).
 
 ## Reglas de negocio
 
@@ -166,8 +174,8 @@ Durante el ciclo TDD: `pnpm exec vitest run <ruta>`.
 - **Herramientas:** Vitest (`jsdom`) + Testing Library (`@testing-library/react`, `user-event`, `jest-dom`) + **MSW**.
 - **Ubicación:** junto al fichero que prueba, con sufijo `.test.ts` / `.test.tsx`.
 - **Sin red real:** `src/test/setup.ts` arranca el servidor MSW de `src/test/msw/server.ts` con `onUnhandledFrame: 'error'`; una petición sin handler hace fallar el test. Los handlers por defecto (`src/test/msw/handlers.ts`) están tipados con el contrato; cada test los sobrescribe con `server.use(http.get(PING_URL, …))`.
-- **Sin Firebase real:** cuando exista `auth/` (#28), se sustituye por un mock del módulo.
-- **Montaje:** `renderWithProviders(ui, { route })` y `renderHookWithProviders(hook, { route, queryClient })` de `src/test/renderWithProviders.tsx` montan `MemoryRouter`, un `QueryClient` nuevo sin reintentos (`createQueryClient({ retry: false })`) e i18n.
+- **Sin Firebase real:** los componentes se prueban con `FakeAuthGateway` (`src/test/FakeAuthGateway.ts`): emite usuario o `null` (`emit`), fija el token (`token-de-prueba` por defecto), fuerza resultados (`signInResult`, `passwordResetResult`) y retiene envíos (`holdSignIn`, `holdPasswordReset`); sus métodos son `vi.fn` para comprobar llamadas. Solo `firebaseAuthGateway.test.ts` usa `vi.mock('firebase/auth')`, y quien monte `AppProviders` mockea `@/auth/firebaseAuthGateway`.
+- **Montaje:** `renderWithProviders(ui, { route, queryClient, auth })` y `renderHookWithProviders(hook, { … })` de `src/test/renderWithProviders.tsx` montan `MemoryRouter` (`route` admite `{ pathname, state }`), un `QueryClient` nuevo sin reintentos (`createQueryClient({ retry: false })`), i18n y `AuthProvider` con un `FakeAuthGateway`, que devuelven como `gateway`. `auth`: `{ status: 'signedIn', token? }` (por defecto), `{ status: 'signedOut' }`, `{ status: 'loading' }` o `{ gateway }` con un doble propio. El handler MSW por defecto de `GET /api/v1/me` (`ME_URL`) responde «Ana García».
 - **Forma:** `describe('<Unidad>')` + `it('<hace algo> cuando <condición>')`, en Arrange / Act / Assert; sin snapshots como única comprobación; sin esperas arbitrarias (`findBy*` / `waitFor`).
 
 ### Receta TDD por tipo de unidad
@@ -180,6 +188,16 @@ Durante el ciclo TDD: `pnpm exec vitest run <ruta>`.
 6. **Script (`scripts/`)** — lógica pura exportada y testeada; el `main` solo lee ficheros y llama a esa lógica.
 
 Al cerrar la tarea: `pnpm lint && pnpm typecheck && pnpm test && pnpm build` en verde. Los e2e con Playwright son **adicionales** para los flujos principales; no sustituyen al unitario.
+
+### E2E con sesión
+
+Todas las vistas salvo las de acceso exigen sesión. Los specs importan `test` y `expect` de [`tests/e2e/support/auth.ts`](tests/e2e/support/auth.ts) (no de `@playwright/test`): su ruta comodín hace **fallar** el test ante cualquier petición no simulada a dominios de Google/Firebase o al back (`http://localhost:8000`). Helpers:
+
+- `mockFirebaseAuth(page, { users })`: simula `accounts:signInWithPassword`, `accounts:lookup`, `accounts:sendOobCode` y el refresco de `securetoken` con un ID token JWT ficticio; devuelve `calls` con las operaciones llamadas.
+- `mockMe(page, status, body)` y `mockPing(page, status, body)`: simulan el back (con CORS).
+- `signIn(page, email?, password?)`: entra desde `/login` (por defecto con `ANA`). La sesión persiste en IndexedDB durante el test, así que después basta con `page.goto`.
+
+`playwright.config.ts` construye con `VITE_FIREBASE_*` ficticios.
 
 ## Definición de terminado
 

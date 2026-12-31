@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.109.0",
+    "firebase": "^13.5.1",
     "i18next": "^27.2.17",
     "openapi-fetch": "^0.17.0",
     "react": "^18.3.1",
