@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { getAppEnv } from '../lib/config';
+import { getAppEnv } from '@/lib/config';
 import { ApiStatus } from './ApiStatus';
 
 export function HomePage() {

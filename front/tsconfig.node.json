@@ -17,5 +17,14 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "eslint.config.ts", "playwright.config.ts", "tests/e2e", "scripts"]
+  "include": [
+    "vite.config.ts",
+    "eslint.config.ts",
+    "eslint-import-resolver.ts",
+    "playwright.config.ts",
+    "tests/e2e",
+    "tests/lint",
+    "scripts"
+  ],
+  "exclude": ["tests/lint/__fixtures__"]
 }

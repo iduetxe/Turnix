@@ -39,9 +39,19 @@ for (const viewport of VIEWPORTS) {
       await expect(page.getByText('Entorno: e2e')).toBeVisible();
     });
 
-    test('sirve la aplicación en una ruta profunda', async ({ page }) => {
+    test('muestra «Página no encontrada» en una ruta profunda y su enlace lleva a la portada', async ({
+      page,
+    }) => {
       await page.goto('/cualquier/ruta');
 
+      await expect(page).toHaveTitle(/Turnix/);
+      await expect(
+        page.getByRole('heading', { level: 1, name: 'Página no encontrada' }),
+      ).toBeVisible();
+
+      await page.getByRole('link', { name: 'Volver al inicio' }).click();
+
+      await expect(page).toHaveURL(/\/$/);
       await expect(page.getByRole('heading', { level: 1, name: 'Turnix' })).toBeVisible();
     });
 
@@ -64,6 +74,19 @@ for (const viewport of VIEWPORTS) {
       await page.goto('/');
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
       await expect(page.getByRole('status')).toHaveText('API: pong (versión e2e)');
+
+      const results = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'])
+        .analyze();
+
+      expect(results.violations).toEqual([]);
+    });
+
+    test('la página no encontrada no tiene violaciones de accesibilidad detectables por axe', async ({
+      page,
+    }) => {
+      await page.goto('/cualquier/ruta');
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 
       const results = await new AxeBuilder({ page })
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'])
