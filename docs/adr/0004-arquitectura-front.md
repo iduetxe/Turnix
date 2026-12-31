@@ -29,7 +29,9 @@ src/
 └── test/               ← renderWithProviders, servidor MSW y handlers
 ```
 
-La capa `auth/` queda reservada: *Pendiente* (#28), que añadirá Firebase Auth, la sesión, las guardas de ruta y el middleware del token en `api/client.ts`.
+La capa `auth/` queda reservada para Firebase Auth, la sesión, las guardas de ruta y el middleware del token en `api/client.ts`.
+
+> **Nota (posterior a la aceptación):** la capa `auth/` la implementa el cambio de OpenSpec `front-auth` (issue #28), sin modificar esta decisión ni su matriz de dependencias. Lo que contiene y cómo funciona la sesión está en [arquitectura §8.1](../architecture.md#81-sesión-y-acceso-en-el-front) y en [`front/AGENTS.md`](../../front/AGENTS.md).
 
 | Desde \ puede importar | app | api | auth | features (misma) | features (otra) | components | i18n | lib | test |
 |---|---|---|---|---|---|---|---|---|---|

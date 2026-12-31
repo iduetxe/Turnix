@@ -2,7 +2,7 @@
 
 Procedimiento de operación para dar de alta el primer superadministrador (`SuperAdmin`) de un entorno de Turnix (cambio de OpenSpec `auth-authorization-docs`, spec `api-auth`, issue #25). Como no existe el autorregistro ([ADR 0002](../adr/0002-autorizacion-bd-servicio-en-ruta.md)), es la única forma de entrar por primera vez en un entorno nuevo: a partir de ahí, el superadministrador crea los Servicios y sus administradores desde la aplicación.
 
-> El comando `create-superadmin` y el endpoint `GET /api/v1/me` los implementa la issue #27 (`back`, cambio `back-auth-users`). La infraestructura que necesita (Firebase Auth con email y contraseña y el registro público desactivado, Cloud SQL privado con autenticación IAM, permisos de la service account del back y el job de administración `turnix-<entorno>-back-admin`) la aporta la issue #26 (`arch`, cambio `auth-database-infra`, [ADR 0003](../adr/0003-acceso-privado-base-de-datos.md)); la pantalla de login llega con la issue #28 (`front`, *Pendiente (#28)*): hasta entonces, la verificación de la [sección 4](#4-verificación) se hace con `curl`.
+> El comando `create-superadmin` y el endpoint `GET /api/v1/me` los implementa la issue #27 (`back`, cambio `back-auth-users`). La infraestructura que necesita (Firebase Auth con email y contraseña y el registro público desactivado, Cloud SQL privado con autenticación IAM, permisos de la service account del back y el job de administración `turnix-<entorno>-back-admin`) la aporta la issue #26 (`arch`, cambio `auth-database-infra`, [ADR 0003](../adr/0003-acceso-privado-base-de-datos.md)); la pantalla de login la aporta la issue #28 (`front`, cambio `front-auth`); la verificación de la [sección 4](#4-verificación) puede hacerse en el front o con `curl`.
 
 > **La ejecuta una persona (operador)** con aprobación del humano responsable del entorno: crea un usuario real en Firebase y en la base de datos del entorno.
 
@@ -105,7 +105,7 @@ Mientras siga desactivado, `GET /api/v1/me` le responde `403`.
 
 El operador envía el enlace a la usuaria por un canal privado; quien lo abre fija su contraseña en Firebase. El enlace es personal y caduca: no se comparte en canales públicos, issues ni PRs.
 
-Alternativa sin enlace: la usuaria abre la pantalla de login del front y usa **«¿Has olvidado tu contraseña?»** con su email; Firebase le envía el correo para fijarla (*Pendiente (#28)*).
+Alternativa sin enlace: la usuaria abre la pantalla de login del front y usa **«¿Has olvidado tu contraseña?»** con su email; Firebase le envía el correo para fijarla (pantalla `/recuperar-contrasena`, cambio `front-auth`).
 
 ## 4. Verificación
 
