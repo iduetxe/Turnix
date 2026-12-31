@@ -1,17 +1,23 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
-import '../i18n';
-import { App } from './App';
-
-vi.mock('../lib/api', () => ({ fetchPing: vi.fn(() => new Promise(() => undefined)) }));
+import { screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { renderWithProviders } from '@/test/renderWithProviders';
+import { AppRoutes } from './AppRoutes';
 
 describe('App', () => {
-  it('fija el título del documento con Turnix cuando se monta', () => {
+  it('fija el título del documento con Turnix cuando se monta en la portada', () => {
     document.title = '';
 
-    render(<App />);
+    renderWithProviders(<AppRoutes />);
 
-    expect(document.title).toContain('Turnix');
+    expect(document.title).toBe('Turnix');
     expect(screen.getByRole('main')).toBeInTheDocument();
+  });
+
+  it('mantiene el título Turnix en la página no encontrada', () => {
+    document.title = '';
+
+    renderWithProviders(<AppRoutes />, { route: '/cualquier/ruta' });
+
+    expect(document.title).toBe('Turnix');
   });
 });
