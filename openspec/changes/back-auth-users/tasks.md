@@ -67,6 +67,10 @@
 - [x] 9.2 Hook real: con `core.hooksPath=.githooks`, preparar una importación prohibida en `back/` (p. ej. `health/router.py` → `turnix_back.users._repository`) y ejecutar `git commit` → rechazado con el mensaje de `lint-imports`; deshacer sin commitear y comprobar `git status` limpio. — verificado: commit con health/router → users._repository rechazado con el mensaje de lint-imports; revertido y árbol sin la prueba
 - [x] 9.3 Ningún fichero fuera de `back/`, `docs/`, `.githooks/`, `.github/`, `AGENTS.md` raíz y `openspec/changes/back-auth-users/` modificado (`git diff --stat origin/develop`); ningún secreto ni dato real; `openspec validate back-auth-users --strict` en verde. — verificado: cambios solo en back/, docs/, .githooks/, .github/, AGENTS.md, openspec/ y arch/AGENTS.md (una línea de documentación del paso de CI); .env.test solo con credenciales locales de Docker; validate --strict OK
 
+## 10. front — Cliente generado del contrato (añadida al integrar `develop` con #33; depende de 8.1)
+
+- [x] 10.1 Regenerar `front/src/api/schema.gen.ts` con `pnpm generate:api` a partir del `docs/contracts/openapi.yaml` 0.2.0 (lo exige el harness del front de #33: `pnpm lint` falla si el cliente no coincide con el contrato). Sin cambios de comportamiento del front. Verificación: desde `front/`, `pnpm lint`, `pnpm typecheck` y `pnpm test` en verde. — verificado: pnpm lint (check:api al día), typecheck y test (83 passed) en verde
+
 ## Workflow follow-up
 
 - Abrir la PR contra `develop` con `Closes #27` y mover la tarea a **Review** (skill `commit-pr`).
