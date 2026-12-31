@@ -7,7 +7,7 @@ Servicio Cloud Run genérico con identidad propia (spec `api-deployment`, design
 | Recurso | Detalle |
 |---|---|
 | `google_service_account.this` | Service account `turnix-<entorno>-<componente>`, una por componente. El módulo **no** le concede roles: los permisos de cada componente (Cloud SQL, secretos, Cloud Tasks...) se añaden fuera, con mínimo privilegio. |
-| `google_cloud_run_v2_service.this` | Servicio `turnix-<entorno>-<componente>` ejecutado por esa SA; `min_instance_count = 0` (escala a cero), `max_instance_count` configurable (2 por defecto), `ingress` configurable (interno por defecto), variables de entorno del mapa `env`, sonda de vida HTTP opcional en `liveness_path`, `deletion_protection` configurable (true por defecto) y etiquetas `app=turnix`, `env`, `component`, `managed-by=terraform` en el servicio y en sus revisiones. |
+| `google_cloud_run_v2_service.this` | Servicio `turnix-<entorno>-<componente>` ejecutado por esa SA; `min_instance_count = 0` (escala a cero), `max_instance_count` configurable (2 por defecto), `ingress` configurable (interno por defecto), variables de entorno del mapa `env`, sonda de vida HTTP opcional en `liveness_path`, salida opcional a la VPC con Direct VPC egress (`vpc_egress`), `deletion_protection` configurable (true por defecto) y etiquetas `app=turnix`, `env`, `component`, `managed-by=terraform` en el servicio y en sus revisiones. |
 | `google_cloud_run_v2_service_iam_member.public` | Solo si `public = true`: `roles/run.invoker` para `allUsers` sobre el servicio. Omisión de checkov `CKV_GCP_102` justificada en línea (el back es público por diseño y autentica en la aplicación). |
 
 ### Imagen y publicaciones
@@ -31,6 +31,7 @@ La API `run.googleapis.com` se habilita en [`arch/bootstrap/`](../../bootstrap/)
 | `ingress` | `string` | `INGRESS_TRAFFIC_INTERNAL_ONLY` | `INGRESS_TRAFFIC_ALL`, `INGRESS_TRAFFIC_INTERNAL_ONLY` o `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`. |
 | `max_instance_count` | `number` | `2` | Máximo de instancias (entero ≥ 1). |
 | `deletion_protection` | `bool` | `true` | Protección contra borrado desde Terraform. |
+| `vpc_egress` | `object({ network, subnetwork, egress })` | `null` | Salida a la VPC con **Direct VPC egress** (`template.vpc_access.network_interfaces`), sin conector de VPC. `egress`: `PRIVATE_RANGES_ONLY` (solo IPs privadas, p. ej. Cloud SQL) o `ALL_TRAFFIC`. Con `null` no hay bloque `vpc_access` (design D2 y D7 de `auth-database-infra`). |
 
 ## Salidas
 
@@ -57,6 +58,11 @@ module "back" {
   env = {
     CORS_ALLOWED_ORIGINS = "https://turnix-dev-web.web.app,https://turnix-dev-web.firebaseapp.com"
   }
+  vpc_egress = {
+    network    = "turnix-dev-vpc"
+    subnetwork = "turnix-dev-run"
+    egress     = "PRIVATE_RANGES_ONLY"
+  }
 }
 ```
 
@@ -70,3 +76,4 @@ terraform -chdir=arch/modules/run-service test   # mock_provider, command = plan
 
 - `tests/service.tftest.hcl`: SA y servicio `turnix-dev-back`, SA del servicio, escalado, variables de entorno, sonda de vida (con y sin `liveness_path`), imagen por defecto, ingress interno por defecto, etiquetas, salidas y validaciones de entrada.
 - `tests/access.tftest.hcl`: sin `public` no hay binding para `allUsers`; con `public = true`, `roles/run.invoker` para `allUsers` sobre el servicio.
+- `tests/network.tftest.hcl`: sin `vpc_egress` no hay `vpc_access` (escenario *Módulo sin red por defecto*); con él, `vpc_access` con la red, la subred y `PRIVATE_RANGES_ONLY`, sin conector; `egress` inválido rechazado.

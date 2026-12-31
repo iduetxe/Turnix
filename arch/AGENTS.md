@@ -24,6 +24,7 @@ arch/
 │   ├── network/              ← VPC, subred, acceso privado a servicios
 │   ├── database/             ← Cloud SQL PostgreSQL, usuarios, backups
 │   ├── run-service/          ← Cloud Run service genérico (usado por back y solver)
+│   ├── run-job/              ← Cloud Run job genérico con SA existente (job de administración del back)
 │   ├── tasks-queue/          ← cola de Cloud Tasks
 │   ├── hosting/              ← Firebase Hosting site
 │   ├── ci-identity/          ← Workload Identity Federation de GitHub + SA de despliegue del front y del back
@@ -71,7 +72,7 @@ front/scripts/deploy.sh en el front. arch/ y .github/ solo los invocan.
 ## Requisitos de seguridad (no negociables)
 
 - **Una service account por componente** con permisos mínimos:
-  - `back`: cliente de Cloud SQL, acceso a sus propios secretos, crear tareas en la cola y `iam.serviceAccountUser` sobre la SA de invocación de Cloud Tasks.
+  - `back`: cliente y usuario IAM de Cloud SQL (`roles/cloudsql.client` y `roles/cloudsql.instanceUser`: se conecta con el Cloud SQL Python Connector y autenticación IAM, **sin ninguna contraseña ni secreto de BD**), administración de usuarios de Firebase Auth (`roles/firebaseauth.admin`: crear cuentas y enlaces de contraseña), acceso a sus propios secretos, crear tareas en la cola y `iam.serviceAccountUser` sobre la SA de invocación de Cloud Tasks. Su job de administración (`turnix-<entorno>-back-admin`) usa la misma SA y no tiene bindings de invocación.
   - SA de invocación de Cloud Tasks: `run.invoker` **solo** sobre el `solver`.
   - `solver`: sin acceso a Cloud SQL ni a secretos de BD; solo emite tokens OIDC propios para los callbacks (que el `back` verifica en la aplicación).
 - `solver`: ingress interno / sin acceso público (`allUsers` prohibido).
@@ -95,7 +96,8 @@ terraform -chdir=envs/dev init -backend-config=backend.hcl
 terraform -chdir=envs/dev plan -out=tfplan    # permitido; revisar el plan antes de pedir el apply
 
 # Verificación sin credenciales, en cada raíz/módulo (bootstrap, modules/hosting, modules/ci-identity,
-# modules/registry, modules/run-service, envs/dev)
+# modules/registry, modules/run-service, modules/run-job, modules/network, modules/database,
+# modules/identity, envs/dev)
 terraform fmt -check -recursive
 terraform -chdir=bootstrap init -backend=false
 terraform -chdir=bootstrap validate
@@ -112,6 +114,18 @@ terraform -chdir=modules/registry test
 terraform -chdir=modules/run-service init -backend=false
 terraform -chdir=modules/run-service validate
 terraform -chdir=modules/run-service test
+terraform -chdir=modules/run-job init -backend=false
+terraform -chdir=modules/run-job validate
+terraform -chdir=modules/run-job test
+terraform -chdir=modules/network init -backend=false
+terraform -chdir=modules/network validate
+terraform -chdir=modules/network test
+terraform -chdir=modules/database init -backend=false
+terraform -chdir=modules/database validate
+terraform -chdir=modules/database test
+terraform -chdir=modules/identity init -backend=false
+terraform -chdir=modules/identity validate
+terraform -chdir=modules/identity test
 terraform -chdir=envs/dev init -backend=false
 terraform -chdir=envs/dev validate
 terraform -chdir=envs/dev test
@@ -122,7 +136,7 @@ terraform -chdir=envs/dev test
 tflint --init && tflint --recursive --config "$(pwd)/.tflint.hcl"
 checkov -d .                  # o: trivy config .
 shellcheck envs/dev/tests/*.sh scripts/*.sh scripts/tests/*.sh
-bash envs/dev/tests/import_test.sh   # import de Firebase y entradas de module.ci_identity y module.back en el plan
+bash envs/dev/tests/import_test.sh   # import de Firebase y entradas internas de los módulos (ci_identity, back, network, database, identity, back_admin) en el plan
 bash scripts/tests/create_release_test.sh   # create-release.sh con remoto bare local y gh/uv falsos
 
 # Publicación del back en dev (requiere credenciales y aprobación del humano; ver README.md §4.1)

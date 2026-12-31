@@ -1,6 +1,6 @@
 # Guía de despliegue del entorno `dev`
 
-Procedimiento completo para desplegar el entorno `dev` de Turnix en Google Cloud con Firebase Hosting y publicar en él la aplicación web (`front/`) (cambio de OpenSpec `gcp-static-deploy`, specs `web-hosting` y `web-app-shell`, issue #1), y la configuración del despliegue continuo con GitHub Actions (cambio `front-deploy-pipeline`, spec `continuous-delivery`, issue #5; ver [sección 11](#11-despliegue-continuo)), y el back (`back/`, FastAPI) en Cloud Run con su imagen en Artifact Registry (cambio `back-skeleton`, specs `api-service`, `api-contract`, `api-deployment` y `web-api-status`, issue #6; ver [4.3](#43-publicar-el-back-en-cloud-run)), con su despliegue continuo desde `main` (cambio `back-deploy-pipeline`, specs `continuous-delivery` y `api-deployment`, issue #16; ver [sección 11](#11-despliegue-continuo)).
+Procedimiento completo para desplegar el entorno `dev` de Turnix en Google Cloud con Firebase Hosting y publicar en él la aplicación web (`front/`) (cambio de OpenSpec `gcp-static-deploy`, specs `web-hosting` y `web-app-shell`, issue #1), y la configuración del despliegue continuo con GitHub Actions (cambio `front-deploy-pipeline`, spec `continuous-delivery`, issue #5; ver [sección 11](#11-despliegue-continuo)), y el back (`back/`, FastAPI) en Cloud Run con su imagen en Artifact Registry (cambio `back-skeleton`, specs `api-service`, `api-contract`, `api-deployment` y `web-api-status`, issue #6; ver [4.3](#43-publicar-el-back-en-cloud-run)), con su despliegue continuo desde `main` (cambio `back-deploy-pipeline`, specs `continuous-delivery` y `api-deployment`, issue #16; ver [sección 11](#11-despliegue-continuo)), y Firebase Auth, la red privada y Cloud SQL (cambio `auth-database-infra`, specs `identity-platform`, `database-infrastructure`, `api-deployment` e `infrastructure-bootstrap`, issue #26; ver [4.4](#44-autenticación-y-base-de-datos-pasos-manuales)).
 
 > **Esta guía la ejecuta una persona.** `terraform apply`, `terraform destroy`, `terraform import`, `firebase deploy`, la publicación del back (`docker push`, `gcloud run services update` / `update-traffic`) y los cambios de configuración de GitHub (entornos, variables, protección de ramas, activar o desactivar workflows) modifican recursos reales: solo se ejecutan con aprobación explícita del humano responsable. Los agentes de IA solo pueden ejecutar `validate`, `test` y `plan` (ver [`AGENTS.md`](../../AGENTS.md), sección 5, *Infraestructura*).
 
@@ -33,6 +33,7 @@ flowchart LR
 | Módulo de registro | [`arch/modules/registry/`](../../arch/modules/registry/) | Repositorio Docker de Artifact Registry `turnix-<env>-images`. |
 | Módulo de servicio Cloud Run | [`arch/modules/run-service/`](../../arch/modules/run-service/) | Service account propia y servicio Cloud Run genérico (privado por defecto; `public = true` solo para el back). |
 | Entorno `dev` | [`arch/envs/dev/`](../../arch/envs/dev/) | Instancia los módulos `hosting`, `ci-identity`, `registry` y `run-service` (servicio `turnix-dev-back`), concede a `turnix-dev-back-deploy` sus tres roles de recurso e importa Firebase si ya está activo (`imports.tf`); estado remoto en el bucket del bootstrap con prefijo `envs/dev`. |
+| Autenticación y base de datos | [`arch/modules/network/`](../../arch/modules/network/), [`arch/modules/database/`](../../arch/modules/database/), [`arch/modules/identity/`](../../arch/modules/identity/) y [`arch/modules/run-job/`](../../arch/modules/run-job/) | Red privada `turnix-dev-vpc`, Cloud SQL `turnix-dev-db` con autenticación IAM, Firebase Auth sin registro público y job de administración `turnix-dev-back-admin` ([4.4](#44-autenticación-y-base-de-datos-pasos-manuales)). |
 | API (back) | [`back/`](../../back/) | FastAPI con `GET /health` y `GET /api/v1/ping` (contrato en [`docs/contracts/`](../contracts/README.md)); [`back/scripts/deploy-back.sh`](../../back/scripts/deploy-back.sh) construye su imagen y la publica en `turnix-dev-back`. |
 | Aplicación web | [`front/`](../../front/) | SPA React; [`front/scripts/deploy.sh`](../../front/scripts/deploy.sh) la compila (con la URL del back en `VITE_API_BASE_URL`) y la publica con la Firebase CLI usando [`front/firebase.json`](../../front/firebase.json). La página inicial llama a `GET /api/v1/ping` y muestra su estado. |
 | Despliegue continuo | [`.github/workflows/`](../../.github/workflows/) | Comprobaciones del front y del back en cada PR y publicación automática e independiente del front y del back en `dev` en cada push a `main` ([sección 11](#11-despliegue-continuo)). El back también puede publicarse a mano ([4.3](#43-publicar-el-back-en-cloud-run)). |
@@ -116,6 +117,10 @@ Tu usuario necesita en el proyecto, como mínimo, permisos para:
 | Crear el repositorio de imágenes y subir imágenes (`docker push`) | `roles/artifactregistry.admin` |
 | Crear el servicio Cloud Run del back, hacerlo público y desplegar revisiones (`gcloud run services update`) | `roles/run.admin` |
 | Crear la service account del back y desplegar con ella | `roles/iam.serviceAccountAdmin` y `roles/iam.serviceAccountUser` |
+| Crear la VPC, la subred y el acceso privado a servicios ([4.4](#44-autenticación-y-base-de-datos-pasos-manuales)) | `roles/compute.networkAdmin` y `roles/servicenetworking.networksAdmin` |
+| Crear la instancia de Cloud SQL, su base de datos y sus usuarios IAM | `roles/cloudsql.admin` |
+| Configurar Firebase Auth / Identity Platform | `roles/identityplatform.admin` (incluido en `roles/firebase.admin`) |
+| Conceder roles de proyecto a la service account del back y a las personas de `db_studio_users` | `roles/resourcemanager.projectIamAdmin` |
 
 En un proyecto de `dev` personal suele bastar con ser `Owner`. Los roles anteriores son la alternativa granular; si alguna operación falla con `403`, el mensaje de error indica el permiso concreto que falta.
 
@@ -138,11 +143,11 @@ gcloud billing projects link turnix-dev-example --billing-account=<ACCOUNT_ID>
 
 Vincular requiere permisos sobre la cuenta de facturación (p. ej. `roles/billing.user`) además de los del proyecto (`Owner` o `roles/billing.projectManager`).
 
-> **Recomendado:** crea una alerta de presupuesto en la cuenta de facturación (Cloud Console → *Facturación* → *Presupuestos y alertas*) con un importe bajo. Este entorno solo usa un bucket de estado y Firebase Hosting, así que el coste esperado es mínimo, y la alerta avisa de cualquier sorpresa.
+> **Recomendado:** crea una alerta de presupuesto en la cuenta de facturación (Cloud Console → *Facturación* → *Presupuestos y alertas*) con un importe bajo. Hasta el cambio `auth-database-infra` (issue #26) este entorno solo usaba un bucket de estado, Firebase Hosting y Cloud Run, con coste mínimo; la instancia de Cloud SQL añade un coste fijo pequeño ([4.4](#44-autenticación-y-base-de-datos-pasos-manuales)). La alerta avisa de cualquier sorpresa.
 
 ## 3. Bootstrap (una sola vez por proyecto)
 
-[`arch/bootstrap/`](../../arch/bootstrap/) habilita las APIs `serviceusage`, `cloudresourcemanager`, `storage`, `firebase` y `firebasehosting`, más `iam`, `iamcredentials` y `sts` para el despliegue continuo y `run` y `artifactregistry` para el back (todas con `disable_on_destroy = false`), y crea el bucket `turnix-<environment>-tfstate`: región UE, versionado, acceso uniforme, `public_access_prevention = "enforced"`, `force_destroy = false` y `prevent_destroy = true`. Detalle en su [README](../../arch/bootstrap/README.md).
+[`arch/bootstrap/`](../../arch/bootstrap/) habilita las APIs `serviceusage`, `cloudresourcemanager`, `storage`, `firebase` y `firebasehosting`, más `iam`, `iamcredentials` y `sts` para el despliegue continuo `run` y `artifactregistry` para el back, e `identitytoolkit`, `sqladmin`, `servicenetworking` y `compute` para Firebase Auth, Cloud SQL y la red privada ([4.4](#44-autenticación-y-base-de-datos-pasos-manuales)) (todas con `disable_on_destroy = false`), y crea el bucket `turnix-<environment>-tfstate`: región UE, versionado, acceso uniforme, `public_access_prevention = "enforced"`, `force_destroy = false` y `prevent_destroy = true`. Detalle en su [README](../../arch/bootstrap/README.md).
 
 Como crea el bucket del estado remoto, **guarda su propio estado en local** (`arch/bootstrap/terraform.tfstate`, ignorado por git). Se aplica una sola vez por proyecto.
 
@@ -160,14 +165,14 @@ Pasos, desde la carpeta `arch/` (como en la sección *Comandos* de [`arch/AGENTS
 cd arch
 cp bootstrap/terraform.tfvars.example bootstrap/terraform.tfvars   # editar project_id (no se versiona)
 terraform -chdir=bootstrap init
-terraform -chdir=bootstrap plan -out=tfplan    # revisar: 11 recursos a crear (10 APIs + bucket)
+terraform -chdir=bootstrap plan -out=tfplan    # revisar: 15 recursos a crear (14 APIs + bucket)
 terraform -chdir=bootstrap apply tfplan        # solo con aprobación explícita
 terraform -chdir=bootstrap output -raw state_bucket_name   # → turnix-dev-tfstate
 ```
 
 La salida `state_bucket_name` es el valor de `bucket` que necesita `arch/envs/dev/backend.hcl`.
 
-**Re-aplicar al añadir APIs.** Si el bootstrap ya se aplicó antes de que existieran `iam`, `iamcredentials` y `sts` (necesarias para el [despliegue continuo](#11-despliegue-continuo)), se repiten `plan` y `apply` con el mismo estado local: es idempotente y el plan solo debe mostrar las 3 altas de `google_project_service.base[...]`, sin cambios en el bucket. Lo mismo para el back (cambio `back-skeleton`): si el bootstrap ya estaba aplicado sin `run` ni `artifactregistry`, el plan solo debe mostrar `Plan: 2 to add, 0 to change, 0 to destroy` (esas dos APIs), y debe aplicarse **antes** del `apply` de `envs/dev` que crea el repositorio de imágenes y el servicio del back. Detalle en el [README del bootstrap](../../arch/bootstrap/README.md) y en [`arch/README.md` §3](../../arch/README.md#3-bootstrap-una-sola-vez-por-proyecto).
+**Re-aplicar al añadir APIs.** Si el bootstrap ya se aplicó antes de que existieran `iam`, `iamcredentials` y `sts` (necesarias para el [despliegue continuo](#11-despliegue-continuo)), se repiten `plan` y `apply` con el mismo estado local: es idempotente y el plan solo debe mostrar las 3 altas de `google_project_service.base[...]`, sin cambios en el bucket. Lo mismo para el back (cambio `back-skeleton`): si el bootstrap ya estaba aplicado sin `run` ni `artifactregistry`, el plan solo debe mostrar `Plan: 2 to add, 0 to change, 0 to destroy` (esas dos APIs), y debe aplicarse **antes** del `apply` de `envs/dev` que crea el repositorio de imágenes y el servicio del back. Igual con las 4 APIs de `auth-database-infra` (issue #26): `Plan: 4 to add, 0 to change, 0 to destroy`, antes del `apply` de `envs/dev` que crea la red, Cloud SQL e Identity Platform ([4.4](#44-autenticación-y-base-de-datos-pasos-manuales)). Detalle en el [README del bootstrap](../../arch/bootstrap/README.md) y en [`arch/README.md` §3](../../arch/README.md#3-bootstrap-una-sola-vez-por-proyecto).
 
 > Guarda una copia de `arch/bootstrap/terraform.tfstate` fuera del repositorio (no contiene secretos, pero facilita recuperar la gestión del bootstrap). Si se pierde, ver la [sección 9](#9-si-se-pierde-el-estado-local-del-bootstrap).
 
@@ -200,6 +205,7 @@ import {
 ```
 
 - El primer `plan` debe mostrar `Plan: 1 to import, 16 to add, 0 to change, 0 to destroy`: se importa Firebase y se crean el site `turnix-dev-web` (o el `site_id` configurado), los 6 recursos de la identidad del front en `module.ci_identity` (pool, proveedor, service account `turnix-dev-front-deploy`, binding `workloadIdentityUser` y 2 roles de proyecto), los 4 del back (repositorio `turnix-dev-images`, service account `turnix-dev-back`, servicio `turnix-dev-back` y binding `allUsers` con `roles/run.invoker`) y los 5 de la identidad de despliegue del back (service account `turnix-dev-back-deploy`, su binding `workloadIdentityUser` y sus 3 roles de recurso, [11.2](#112-requisitos-los-aplica-el-humano)). Si el site y la identidad del front ya estaban aplicados (antes del cambio `back-skeleton`), solo aparecen las 9 altas del back; si también estaba aplicado el back, solo las 5 de su identidad de despliegue. Si el plan muestra cualquier destrucción o reemplazo, no se aplica.
+- Desde el cambio `auth-database-infra` (issue #26) el plan incluye además la red, Cloud SQL, Identity Platform (alta o import), los roles de proyecto y el job de administración, y `turnix-dev-back` cambia in situ. El recuento exacto, con su desglose, está en [`arch/envs/dev/tests/import_test.sh`](../../arch/envs/dev/tests/import_test.sh); los pasos, en [4.4](#44-autenticación-y-base-de-datos-pasos-manuales).
 - Es **idempotente**: tras el primer `apply` el recurso ya está en el estado y el bloque no hace nada; los planes siguientes no vuelven a importar.
 - No hace falta ningún `terraform import` manual.
 
@@ -214,7 +220,7 @@ cd arch
 cp envs/dev/backend.hcl.example envs/dev/backend.hcl             # bucket = "turnix-dev-tfstate" (salida del bootstrap)
 cp envs/dev/terraform.tfvars.example envs/dev/terraform.tfvars   # project_id y github_repository_id reales; site_id si hace falta
 terraform -chdir=envs/dev init -reconfigure -backend-config=backend.hcl
-terraform -chdir=envs/dev plan -out=tfplan     # esperado con el estado vacío: Plan: 1 to import, 16 to add, 0 to change, 0 to destroy
+terraform -chdir=envs/dev plan -out=tfplan     # revisar el recuento esperado (4.1 y 4.4); nunca destrucciones
 terraform -chdir=envs/dev apply tfplan         # solo con aprobación explícita (lo ejecuta el humano)
 terraform -chdir=envs/dev output site_id
 terraform -chdir=envs/dev output default_url
@@ -223,7 +229,7 @@ terraform -chdir=envs/dev output back_url
 
 Con `-chdir`, la ruta de `-backend-config=backend.hcl` se resuelve dentro de `envs/dev/`. `-reconfigure` evita que Terraform intente migrar el estado si antes se hizo `init -backend=false` (verificación local, [sección 7](#7-verificación-local-de-calidad-sin-credenciales)) u otro `init` con otra configuración de backend; tras la verificación local hay que repetir este `init` antes del siguiente plan real.
 
-Tras el primer `apply`, `turnix-dev-back` sirve la imagen pública `us-docker.pkg.dev/cloudrun/container/hello`, porque aún no hay ninguna imagen en `turnix-dev-images`; responde `200` en cualquier ruta (también en `/health`) hasta la primera publicación del back ([4.3](#43-publicar-el-back-en-cloud-run)). Terraform ignora después los cambios de imagen que hace `gcloud` (`lifecycle.ignore_changes`), así que un `plan` posterior no vuelve a `hello`. La service account `turnix-dev-back` no tiene roles en este cambio.
+Tras el primer `apply`, `turnix-dev-back` sirve la imagen pública `us-docker.pkg.dev/cloudrun/container/hello`, porque aún no hay ninguna imagen en `turnix-dev-images`; responde `200` en cualquier ruta (también en `/health`) hasta la primera publicación del back ([4.3](#43-publicar-el-back-en-cloud-run)). Terraform ignora después los cambios de imagen que hace `gcloud` (`lifecycle.ignore_changes`), así que un `plan` posterior no vuelve a `hello`. La service account `turnix-dev-back` no tenía roles hasta el cambio `auth-database-infra` (issue #26), que le da exactamente `roles/cloudsql.client`, `roles/cloudsql.instanceUser` y `roles/firebaseauth.admin` ([4.4](#44-autenticación-y-base-de-datos-pasos-manuales)).
 
 ### 4.3. Publicar el back en Cloud Run
 
@@ -240,6 +246,118 @@ bash back/scripts/deploy-back.sh "$PROJECT_ID" europe-southwest1 0.3.0-3f2c1ab  
 ```
 
 `GET /api/v1/ping` devuelve como `version` la versión publicada; las comprobaciones están en la [sección 6](#6-comprobación) y la vuelta atrás en la [sección 8](#8-vuelta-atrás).
+
+### 4.4. Autenticación y base de datos: pasos manuales
+
+El cambio `auth-database-infra` (issue #26, decisión en el [ADR 0003](../adr/0003-acceso-privado-base-de-datos.md)) añade a `envs/dev`:
+
+- **Red privada** (módulo [`network`](../../arch/modules/network/README.md)): VPC `turnix-dev-vpc`, subred `turnix-dev-run` para la salida de Cloud Run y rango de acceso privado a servicios.
+- **Cloud SQL** (módulo [`database`](../../arch/modules/database/README.md)): instancia `turnix-dev-db` (PostgreSQL 17, `db-f1-micro`, solo IP privada, `deletion_protection = true`), base de datos `turnix` y usuarios IAM, sin contraseñas.
+- **Firebase Auth / Identity Platform** (módulo [`identity`](../../arch/modules/identity/README.md)): email y contraseña, registro público desactivado y dominios autorizados del site (más `localhost`). Si ya estaba activado en el proyecto, se importa.
+- **Job de administración** (módulo [`run-job`](../../arch/modules/run-job/README.md)): `turnix-dev-back-admin`, con la identidad, la red y la configuración de BD del back.
+- **Servicio del back**: `turnix-dev-back` sale a la VPC (Direct VPC egress) y recibe `DB_INSTANCE_CONNECTION_NAME`, `DB_NAME` y `DB_USER`. Su service account recibe `roles/cloudsql.client`, `roles/cloudsql.instanceUser` y `roles/firebaseauth.admin`.
+
+La nueva variable `db_studio_users` (lista de emails, vacía por defecto) indica las personas que pueden consultar la BD con Cloud SQL Studio. Sus emails reales **solo** se escriben en `envs/dev/terraform.tfvars`, que no se versiona. Las demás variables nuevas (tier, rangos de red, PITR) tienen valores por defecto; detalle en [`arch/envs/dev/README.md`](../../arch/envs/dev/README.md).
+
+Todos los pasos los ejecuta el humano, en orden y con aprobación explícita. En los ejemplos, el proyecto ficticio `turnix-dev-example` y la persona ficticia `ana.perez@example.com`.
+
+**1. Re-aplicar el bootstrap.** Habilita `identitytoolkit`, `sqladmin`, `servicenetworking` y `compute`. Va **antes** del `apply` de `envs/dev` ([sección 3](#3-bootstrap-una-sola-vez-por-proyecto)):
+
+```bash
+cd arch
+terraform -chdir=bootstrap plan -out=tfplan    # esperado: Plan: 4 to add, 0 to change, 0 to destroy (las 4 APIs)
+terraform -chdir=bootstrap apply tfplan
+```
+
+**2. `plan` y `apply` de `envs/dev`.** **Antes del primer `apply`**, da valor a `db_studio_users` con las personas autorizadas: en `envs/dev/terraform.tfvars` (`db_studio_users = ["ana.perez@example.com"]`) o, con la configuración de [`arch/README.md` §2.1](../../arch/README.md#21-inicialización-local-una-vez-por-máquina), en `~/.bashrc` (`export TF_VAR_db_studio_users='["ana.perez@example.com"]'`). Si se olvida, el usuario IAM de esa persona no existe y su `GRANT` del paso 3 falla con `role "<email>" does not exist`: se añade la variable y se repiten `plan`/`apply` (`3 to add`: su usuario y sus dos roles). Mantén la variable siempre definida: si falta en un `plan` posterior, Terraform propone borrar esos usuarios. Después, como en [4.2](#42-pasos):
+
+```bash
+terraform -chdir=envs/dev init -reconfigure -backend-config=backend.hcl
+terraform -chdir=envs/dev plan -out=tfplan
+terraform -chdir=envs/dev apply tfplan
+```
+
+Antes de aplicar, revisa el plan:
+
+- **Ninguna destrucción ni reemplazo.**
+- `turnix-dev-back` solo cambia **in situ** (red y variables de entorno).
+- Aparecen el alta o el import de la configuración de Identity Platform, la red, la instancia y su base de datos, los usuarios IAM, los roles de proyecto y el job.
+- El recuento exacto, con su desglose, está en [`arch/envs/dev/tests/import_test.sh`](../../arch/envs/dev/tests/import_test.sh).
+
+Si algo no cuadra, no se aplica. La creación de la instancia de Cloud SQL tarda varios minutos.
+
+> **Identity Platform.** Este `apply` activa Identity Platform en el proyecto, un upgrade de Firebase Authentication difícil de revertir. Exige facturación activa ([2.4](#24-facturación-activa-plan-blaze)) y no tiene coste hasta 50 000 usuarios activos al mes. Cloud SQL, en cambio, sí tiene **coste fijo** aunque no se use (pocos euros al mes con `db-f1-micro`).
+
+**3. Privilegios SQL iniciales (una sola vez).** Los usuarios IAM se crean sin privilegios. Hay que dar al back la propiedad de la BD `turnix`, para que sus migraciones creen el esquema, y lectura a las personas. Se hace como `postgres` desde Cloud SQL Studio:
+
+1. Fija la contraseña de `postgres`. La pide por teclado, así que no queda en el historial de la shell:
+
+   ```bash
+   gcloud sql users set-password postgres --instance=turnix-dev-db \
+     --project turnix-dev-example --prompt-for-password
+   ```
+
+   Úsala solo para este paso. **No la guardes** en ningún fichero versionado ni la compartas en issues, PRs o chats.
+2. En la consola: *Cloud SQL* → `turnix-dev-db` → *Cloud SQL Studio*. Entra en la base de datos `turnix` con el usuario integrado `postgres` y esa contraseña.
+3. Da la propiedad de la BD al back, con su usuario IAM (`turnix-dev-back@<proyecto>.iam`). `postgres` no es miembro de ese rol y PostgreSQL exige serlo para transferirle la propiedad (si no, falla con `must be able to SET ROLE`), así que se le añade al rol, se transfiere y se le retira:
+
+   ```sql
+   GRANT "turnix-dev-back@turnix-dev-example.iam" TO postgres;
+   ALTER DATABASE turnix OWNER TO "turnix-dev-back@turnix-dev-example.iam";
+   REVOKE "turnix-dev-back@turnix-dev-example.iam" FROM postgres;
+   ```
+
+   Comprueba el resultado: `SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'turnix';` debe devolver el usuario del back.
+4. Da lectura a cada persona de `db_studio_users`:
+
+   ```sql
+   GRANT pg_read_all_data TO "ana.perez@example.com";
+   ```
+
+   Las comillas dobles son obligatorias, porque los nombres contienen `@` y `.`. La escritura (`GRANT pg_write_all_data TO "<email>";`) solo se concede si se pide expresamente.
+
+   > **Ejecuta cada bloque por separado.** Cloud SQL Studio ejecuta todo lo seleccionado en una transacción: si una sentencia falla, aborta todas (*All statements are aborted*) y ninguna se aplica, aunque las anteriores fueran correctas.
+5. Las personas que se añadan más tarde a `db_studio_users` necesitan, tras su `apply`, solo su `GRANT`.
+6. **Antes de quitar a una persona de `db_studio_users`**, revoca sus privilegios SQL desde Cloud SQL Studio como `postgres`. Cloud SQL no borra un usuario de PostgreSQL que tenga privilegios concedidos, así que, si no se revocan, el `apply` que lo elimina falla:
+
+   ```sql
+   REVOKE pg_read_all_data FROM "ana.perez@example.com";
+   REVOKE pg_write_all_data FROM "ana.perez@example.com";   -- solo si se le dio escritura
+   ```
+
+   Revoca también cualquier otro `GRANT` que se le hubiera dado. Después, quítala de `envs/dev/terraform.tfvars` y repite `plan`/`apply`.
+
+**4. Comprobar que el registro público está desactivado.** Usa la *clave de API web* del proyecto (consola de Firebase → *Configuración del proyecto* → *General*). Es pública, pero no la versiones. Un intento de alta directa contra Firebase debe fallar:
+
+```bash
+API_KEY=<clave-de-api-web>
+curl -s -X POST "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${API_KEY}" \
+  -H 'Content-Type: application/json' \
+  -d "{\"email\":\"prueba@example.com\",\"password\":\"$(openssl rand -base64 18)\",\"returnSecureToken\":true}"
+```
+
+La respuesta debe ser un error con `"message": "ADMIN_ONLY_OPERATION"`. Si en su lugar devuelve un `idToken`, el registro sigue abierto. En ese caso, borra la cuenta `prueba@example.com` desde la consola de Firebase y revisa la configuración de Identity Platform antes de continuar.
+
+**5. Comprobar Cloud SQL Studio con un usuario IAM.** Cada persona de `db_studio_users` abre *Cloud SQL Studio* sobre `turnix-dev-db`, elige la base de datos `turnix` y la autenticación IAM con su propio usuario (su email), y ejecuta:
+
+```sql
+SELECT 1;
+```
+
+Debe obtener el resultado sin introducir ninguna contraseña. Desde ese momento, `postgres` no se usa para nada más. Cloud SQL Studio funciona con la instancia de solo IP privada (acceso privado a servicios): comprobado en `dev` tras el primer `apply` del cambio `auth-database-infra`.
+
+**6. Actualizar la imagen del job de administración.** Terraform ignora la imagen del job, igual que la del servicio. El pipeline del back aún no la actualiza (se abordará en #27 u otra issue). Por eso, cada vez que se publique el back ([4.3](#43-publicar-el-back-en-cloud-run) o [sección 11](#11-despliegue-continuo)) y antes de ejecutar un comando de administración, hay que dar al job la misma imagen que el servicio:
+
+```bash
+IMAGE="$(gcloud run services describe turnix-dev-back --region europe-southwest1 \
+  --project turnix-dev-example --format='value(spec.template.spec.containers[0].image)')"
+gcloud run jobs update turnix-dev-back-admin --image "$IMAGE" \
+  --region europe-southwest1 --project turnix-dev-example
+```
+
+Los comandos de administración se ejecutan con `gcloud run jobs execute turnix-dev-back-admin --args=...`, y su salida queda en Cloud Logging. Ejemplo completo en la [guía del primer superadministrador](first-superadmin.md#2-crear-el-superadministrador) (*Pendiente (#27)*).
+
+**Vuelta atrás.** Revertir el commit del cambio y repetir `plan`/`apply`. La instancia `turnix-dev-db` **no se destruye** porque tiene `deletion_protection = true`: el `apply` que intente borrarla falla. Si de verdad se quiere retirar, se hace a mano y con aprobación explícita: antes hay que desactivar la protección. Identity Platform sigue activado en el proyecto aunque se retire su configuración de Terraform.
 
 ## 5. Publicar el front
 
@@ -393,6 +511,7 @@ Siempre con aprobación explícita del humano. Para el despliegue continuo (desa
    - El site `turnix-dev-web` **se borra de verdad**: `google_firebase_hosting_site` usa `deletion_policy = "DELETE"` (valor por defecto del provider, que el módulo no cambia), así que el destroy elimina el site y su contenido publicado. Como `site_id` es global, puede que no vuelva a estar disponible enseguida para recrearlo.
    - El site por defecto `<project_id>` no está en el estado de Terraform y no se toca.
    - El servicio `turnix-dev-back` (`deletion_protection = false` en `dev`), su service account y el repositorio `turnix-dev-images` **con sus imágenes** también se borran.
+   - La instancia de Cloud SQL `turnix-dev-db` tiene `deletion_protection = true`: el destroy falla al llegar a ella y no se borra ni la instancia ni sus datos. Retirarla exige desactivar antes la protección con un cambio revisado y aprobación explícita ([4.4](#44-autenticación-y-base-de-datos-pasos-manuales)). Identity Platform sigue activado en el proyecto aunque se destruya su configuración.
    - Revisa en el plan qué acción aparece para `module.hosting.google_firebase_project.this` antes de aplicar.
    - Las APIs habilitadas por el bootstrap no se deshabilitan (`disable_on_destroy = false`).
 
@@ -410,7 +529,7 @@ Los recursos reales siguen existiendo; solo se ha perdido el `terraform.tfstate`
   # bootstrap/terraform.tfvars con los mismos valores que el apply original
   terraform -chdir=bootstrap init
   terraform -chdir=bootstrap import google_storage_bucket.tfstate turnix-dev-example/turnix-dev-tfstate
-  for api in serviceusage cloudresourcemanager storage firebase firebasehosting iam iamcredentials sts run artifactregistry; do
+  for api in serviceusage cloudresourcemanager storage firebase firebasehosting iam iamcredentials sts run artifactregistry identitytoolkit sqladmin servicenetworking compute; do
     terraform -chdir=bootstrap import "google_project_service.base[\"${api}.googleapis.com\"]" "turnix-dev-example/${api}.googleapis.com"
   done
   terraform -chdir=bootstrap plan    # debe indicar "No changes"
@@ -697,6 +816,8 @@ bash .github/tests/verify_back_test.sh          # verify-back.sh: /health, versi
 - Cambio de OpenSpec del despliegue continuo del back: `back-deploy-pipeline` (en `openspec/changes/` mientras está en curso; en `openspec/changes/archive/` una vez archivado).
 - Contratos entre componentes: [`docs/contracts/README.md`](../contracts/README.md).
 - Decisión de CI/CD: [ADR 0001](../adr/0001-ci-cd-github-actions-wif.md).
+- Cambio de OpenSpec de Firebase Auth, la red privada y Cloud SQL: `auth-database-infra` (en `openspec/changes/` mientras está en curso; en `openspec/changes/archive/` una vez archivado).
+- Acceso privado a la base de datos sin contraseñas: [ADR 0003](../adr/0003-acceso-privado-base-de-datos.md).
 - Alta del primer superadministrador de un entorno: [`docs/guides/first-superadmin.md`](first-superadmin.md) (*Pendiente (#27)*).
 - Reglas de infraestructura: [`arch/AGENTS.md`](../../arch/AGENTS.md).
 - Arquitectura de despliegue: [`docs/architecture.md`](../architecture.md).

@@ -3,6 +3,10 @@
 # Workload Identity Federation.
 # Spec api-deployment (design D8 de back-skeleton): run y artifactregistry para el
 # servicio Cloud Run del back y su repositorio de imágenes.
+# Spec infrastructure-bootstrap, escenario "APIs de autenticación y base de datos"
+# (design D11 de auth-database-infra): identitytoolkit (Firebase Auth / Identity
+# Platform), sqladmin (Cloud SQL y Cloud SQL Python Connector), servicenetworking y
+# compute (VPC y acceso privado a servicios).
 mock_provider "google" {}
 
 variables {
@@ -45,5 +49,33 @@ run "base_apis_are_enabled" {
   assert {
     condition     = alltrue([for k, s in google_project_service.base : s.service == k])
     error_message = "La clave de cada google_project_service debe coincidir con el nombre de la API."
+  }
+}
+
+run "auth_and_database_apis_are_enabled" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for api in [
+        "identitytoolkit.googleapis.com",
+        "sqladmin.googleapis.com",
+        "servicenetworking.googleapis.com",
+        "compute.googleapis.com",
+      ] : contains(keys(google_project_service.base), api)
+    ])
+    error_message = "Deben habilitarse identitytoolkit, sqladmin, servicenetworking y compute."
+  }
+
+  assert {
+    condition = alltrue([
+      for api in [
+        "identitytoolkit.googleapis.com",
+        "sqladmin.googleapis.com",
+        "servicenetworking.googleapis.com",
+        "compute.googleapis.com",
+      ] : google_project_service.base[api].disable_on_destroy == false
+    ])
+    error_message = "Las APIs de autenticación y base de datos no deben deshabilitarse al destruir (disable_on_destroy = false)."
   }
 }

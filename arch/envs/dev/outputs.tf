@@ -37,3 +37,23 @@ output "region" {
   description = "Región de Google Cloud del entorno: valor de la variable GCP_REGION del entorno dev de GitHub."
   value       = var.region
 }
+
+output "db_instance_connection_name" {
+  description = "Nombre de conexión de Cloud SQL (<proyecto>:<región>:turnix-dev-db): valor de DB_INSTANCE_CONNECTION_NAME del back."
+  value       = module.database.connection_name
+}
+
+output "db_name" {
+  description = "Base de datos del back: valor de DB_NAME."
+  value       = module.database.database_name
+}
+
+output "db_user" {
+  description = "Usuario IAM de BD de la SA del back (email sin .gserviceaccount.com): valor de DB_USER. No es una credencial."
+  value       = module.database.iam_service_account_user_names["back"]
+}
+
+output "back_admin_job_name" {
+  description = "Job de administración del back (gcloud run jobs execute <job> --args=...)."
+  value       = module.back_admin.job_name
+}
