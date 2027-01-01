@@ -10,11 +10,12 @@ from turnix_back.core.config import Settings
 from turnix_back.core.errors import register_error_handlers
 from turnix_back.health.router import router as health_router
 from turnix_back.health.router import v1_router as health_v1_router
+from turnix_back.services.router import router as services_router
 from turnix_back.users.router import router as users_router
 
 API_TITLE = "Turnix API"
 # Version of the API contract (docs/contracts/openapi.yaml), not the deployed APP_VERSION.
-API_CONTRACT_VERSION = "0.2.0"
+API_CONTRACT_VERSION = "0.3.0"
 # Relative server: the same contract applies to local, container and Cloud Run URLs.
 API_SERVERS = [{"url": "/"}]
 API_V1_PREFIX = "/api/v1"
@@ -55,6 +56,7 @@ def _build_api_v1_router() -> APIRouter:
     api_v1_router = APIRouter(prefix=API_V1_PREFIX)
     api_v1_router.include_router(health_v1_router)
     api_v1_router.include_router(users_router)
+    api_v1_router.include_router(services_router)
     return api_v1_router
 
 

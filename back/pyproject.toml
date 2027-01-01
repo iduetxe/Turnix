@@ -120,7 +120,7 @@ containers = ["turnix_back"]
 exhaustive = true
 layers = [
     "main : (cli) : openapi_export",
-    "(auth) : users : health",
+    "(auth) : services : users : health",
     "core",
 ]
 

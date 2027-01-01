@@ -58,6 +58,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/services': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Servicios accesibles para el usuario
+     * @description Devuelve los Servicios activos a los que el usuario tiene acceso, ordenados por nombre sin distinguir mayúsculas y, a igual nombre, por fecha de creación. Un superadministrador ve todos los Servicios activos; cualquier otro usuario, solo aquellos en los que tiene una pertenencia activa.
+     */
+    get: operations['listServices'];
+    put?: never;
+    /**
+     * Alta de un Servicio
+     * @description Crea un Servicio activo con el nombre indicado (sin espacios en los extremos; se permiten nombres repetidos). Reservado a superadministradores.
+     */
+    post: operations['createService'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -91,6 +115,43 @@ export interface components {
       message: 'pong';
       /** Version */
       version: string;
+    };
+    /**
+     * ServiceCreate
+     * @description `POST /api/v1/services`: name of the new Service (design D3).
+     */
+    ServiceCreate: {
+      /** Name */
+      name: string;
+    };
+    /**
+     * ServiceListResponse
+     * @description `GET /api/v1/services`: the Services the user can access, without pagination.
+     *
+     *     Wrapped in an object so fields (e.g. pagination) can be added without breaking
+     *     the contract (design D1).
+     */
+    ServiceListResponse: {
+      /** Items */
+      items: components['schemas']['ServiceResponse'][];
+    };
+    /**
+     * ServiceResponse
+     * @description A Service as returned by the API: exactly `id`, `name` and `created_at`.
+     */
+    ServiceResponse: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
     };
   };
   responses: never;
@@ -198,6 +259,162 @@ export interface operations {
             status: number;
             /** Detail */
             detail?: string | null;
+          };
+        };
+      };
+    };
+  };
+  listServices: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ServiceListResponse'];
+        };
+      };
+      /** @description No autenticado */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': {
+            /**
+             * Type
+             * @default about:blank
+             */
+            type: string;
+            /** Title */
+            title: string;
+            /** Status */
+            status: number;
+            /** Detail */
+            detail?: string | null;
+          };
+        };
+      };
+      /** @description Acceso denegado */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': {
+            /**
+             * Type
+             * @default about:blank
+             */
+            type: string;
+            /** Title */
+            title: string;
+            /** Status */
+            status: number;
+            /** Detail */
+            detail?: string | null;
+          };
+        };
+      };
+    };
+  };
+  createService: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ServiceCreate'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ServiceResponse'];
+        };
+      };
+      /** @description No autenticado */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': {
+            /**
+             * Type
+             * @default about:blank
+             */
+            type: string;
+            /** Title */
+            title: string;
+            /** Status */
+            status: number;
+            /** Detail */
+            detail?: string | null;
+          };
+        };
+      };
+      /** @description Acceso denegado */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': {
+            /**
+             * Type
+             * @default about:blank
+             */
+            type: string;
+            /** Title */
+            title: string;
+            /** Status */
+            status: number;
+            /** Detail */
+            detail?: string | null;
+          };
+        };
+      };
+      /** @description Datos no válidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': {
+            /**
+             * Type
+             * @default about:blank
+             */
+            type: string;
+            /** Title */
+            title: string;
+            /** Status */
+            status: number;
+            /** Detail */
+            detail?: string | null;
+            /** Errors */
+            errors: {
+              /** Field */
+              field: string;
+              /** Message */
+              message: string;
+            }[];
           };
         };
       };

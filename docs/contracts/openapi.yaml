@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Turnix API
-  version: 0.2.0
+  version: 0.3.0
 servers:
 - url: /
 paths:
@@ -106,6 +106,206 @@ paths:
                   in the OpenAPI contract.
       security:
       - bearerAuth: []
+  /api/v1/services:
+    get:
+      tags:
+      - services
+      summary: Servicios accesibles para el usuario
+      description: Devuelve los Servicios activos a los que el usuario tiene acceso,
+        ordenados por nombre sin distinguir mayúsculas y, a igual nombre, por fecha
+        de creación. Un superadministrador ve todos los Servicios activos; cualquier
+        otro usuario, solo aquellos en los que tiene una pertenencia activa.
+      operationId: listServices
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceListResponse'
+        '401':
+          description: No autenticado
+          content:
+            application/problem+json:
+              schema:
+                properties:
+                  type:
+                    type: string
+                    title: Type
+                    default: about:blank
+                  title:
+                    type: string
+                    title: Title
+                  status:
+                    type: integer
+                    title: Status
+                  detail:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                    title: Detail
+                type: object
+                required:
+                - title
+                - status
+                title: ProblemDetails
+                description: Body of every error response (RFC 9457), as documented
+                  in the OpenAPI contract.
+        '403':
+          description: Acceso denegado
+          content:
+            application/problem+json:
+              schema:
+                properties:
+                  type:
+                    type: string
+                    title: Type
+                    default: about:blank
+                  title:
+                    type: string
+                    title: Title
+                  status:
+                    type: integer
+                    title: Status
+                  detail:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                    title: Detail
+                type: object
+                required:
+                - title
+                - status
+                title: ProblemDetails
+                description: Body of every error response (RFC 9457), as documented
+                  in the OpenAPI contract.
+      security:
+      - bearerAuth: []
+    post:
+      tags:
+      - services
+      summary: Alta de un Servicio
+      description: Crea un Servicio activo con el nombre indicado (sin espacios en
+        los extremos; se permiten nombres repetidos). Reservado a superadministradores.
+      operationId: createService
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceCreate'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceResponse'
+        '401':
+          description: No autenticado
+          content:
+            application/problem+json:
+              schema:
+                properties:
+                  type:
+                    type: string
+                    title: Type
+                    default: about:blank
+                  title:
+                    type: string
+                    title: Title
+                  status:
+                    type: integer
+                    title: Status
+                  detail:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                    title: Detail
+                type: object
+                required:
+                - title
+                - status
+                title: ProblemDetails
+                description: Body of every error response (RFC 9457), as documented
+                  in the OpenAPI contract.
+        '403':
+          description: Acceso denegado
+          content:
+            application/problem+json:
+              schema:
+                properties:
+                  type:
+                    type: string
+                    title: Type
+                    default: about:blank
+                  title:
+                    type: string
+                    title: Title
+                  status:
+                    type: integer
+                    title: Status
+                  detail:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                    title: Detail
+                type: object
+                required:
+                - title
+                - status
+                title: ProblemDetails
+                description: Body of every error response (RFC 9457), as documented
+                  in the OpenAPI contract.
+        '422':
+          description: Datos no válidos
+          content:
+            application/problem+json:
+              schema:
+                properties:
+                  type:
+                    type: string
+                    title: Type
+                    default: about:blank
+                  title:
+                    type: string
+                    title: Title
+                  status:
+                    type: integer
+                    title: Status
+                  detail:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                    title: Detail
+                  errors:
+                    items:
+                      properties:
+                        field:
+                          type: string
+                          title: Field
+                        message:
+                          type: string
+                          title: Message
+                      type: object
+                      required:
+                      - field
+                      - message
+                      title: FieldError
+                      description: 'One rejected input datum of a 422: its dotted
+                        path and a Spanish message.'
+                    type: array
+                    title: Errors
+                type: object
+                required:
+                - title
+                - status
+                - errors
+                title: ValidationProblemDetails
+                description: 'Body of every 422 response: `ProblemDetails` plus the
+                  (always present) `errors`.'
+      security:
+      - bearerAuth: []
 components:
   schemas:
     HealthResponse:
@@ -151,6 +351,54 @@ components:
       - message
       - version
       title: PingResponse
+    ServiceCreate:
+      properties:
+        name:
+          type: string
+          title: Name
+      type: object
+      required:
+      - name
+      title: ServiceCreate
+      description: '`POST /api/v1/services`: name of the new Service (design D3).'
+    ServiceListResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ServiceResponse'
+          type: array
+          title: Items
+      type: object
+      required:
+      - items
+      title: ServiceListResponse
+      description: '`GET /api/v1/services`: the Services the user can access, without
+        pagination.
+
+
+        Wrapped in an object so fields (e.g. pagination) can be added without breaking
+
+        the contract (design D1).'
+    ServiceResponse:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - name
+      - created_at
+      title: ServiceResponse
+      description: 'A Service as returned by the API: exactly `id`, `name` and `created_at`.'
   securitySchemes:
     bearerAuth:
       type: http

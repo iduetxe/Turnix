@@ -1,0 +1,12 @@
+{
+  "type": "about:blank",
+  "title": "Datos no válidos",
+  "status": 422,
+  "detail": "Revisa los datos enviados.",
+  "errors": [
+    {
+      "field": "name",
+      "message": "El nombre no puede estar vacío."
+    }
+  ]
+}
