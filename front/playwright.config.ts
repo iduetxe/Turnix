@@ -19,6 +19,13 @@ export default defineConfig({
     url: BASE_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
-    env: { VITE_APP_ENV: 'e2e' },
+    // Configuración ficticia: Firebase Auth y el back se simulan con page.route (tests/e2e/support/auth.ts).
+    env: {
+      VITE_APP_ENV: 'e2e',
+      VITE_FIREBASE_API_KEY: 'e2e-api-key-ficticia',
+      VITE_FIREBASE_AUTH_DOMAIN: 'turnix-e2e.firebaseapp.com',
+      VITE_FIREBASE_PROJECT_ID: 'turnix-e2e',
+      VITE_FIREBASE_AUTH_EMULATOR_URL: '',
+    },
   },
 });

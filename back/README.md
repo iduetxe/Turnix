@@ -60,7 +60,7 @@ La versión publicada, si no se indica, es `X.Y.Z-<sha7>`: la `version` de `[pro
 
 ## Variables de entorno
 
-Toda la configuración llega por variables de entorno (`src/turnix_back/config.py`):
+Toda la configuración llega por variables de entorno (`src/turnix_back/core/config.py`):
 
 | Variable | Uso | Valor por defecto |
 |---|---|---|
@@ -86,8 +86,9 @@ uv run python -m turnix_back.openapi_export --check    # 0 si está al día; 1 y
 cd back
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src                         # mypy --strict
+uv run lint-imports                     # arquitectura por módulos (import-linter; ver AGENTS.md)
 uv run pytest                           # unitarios + integración HTTP (+ contrato)
 uv run pytest -m "not integration"      # solo los rápidos durante el desarrollo
 ```
 
-Estructura de tests: `tests/unit/` (replica `src/turnix_back/`), `tests/integration/` (HTTP contra la app real con `httpx.AsyncClient`, marcados `@pytest.mark.integration`) y `tests/contract/` (conformidad con `docs/contracts/`). En este cambio no hay base de datos, así que todavía no hay `docker-compose.yml` ni `db-test`.
+El código se organiza por módulos de dominio (`core/`, `health/`...; norma en [`AGENTS.md`](AGENTS.md#estructura)). Estructura de tests: `tests/unit/` (replica `src/turnix_back/`), `tests/integration/` (HTTP contra la app real con `httpx.AsyncClient`, marcados `@pytest.mark.integration`) y `tests/contract/` (conformidad con `docs/contracts/`). En este cambio no hay base de datos, así que todavía no hay `docker-compose.yml` ni `db-test`.

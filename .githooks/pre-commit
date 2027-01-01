@@ -1,4 +1,7 @@
 #!/bin/sh
+# Bloques independientes: rama protegida → back (contrato y arquitectura) → front.
+# Limitación: las comprobaciones usan el árbol de trabajo, no solo el índice.
+
 # GitFlow: prohibido hacer commit directamente en main o develop
 branch=$(git symbolic-ref --short HEAD 2>/dev/null)
 case "$branch" in
@@ -8,26 +11,64 @@ case "$branch" in
     exit 1 ;;
 esac
 
+top=$(git rev-parse --show-toplevel) || exit 1
+
 # Contrato OpenAPI: si el commit toca back/ o docs/contracts/openapi.yaml,
 # docs/contracts/openapi.yaml debe coincidir con el que genera el back.
-# Limitación: la comprobación usa el árbol de trabajo, no solo el índice.
-staged=$(git diff --cached --name-only -- back/ docs/contracts/openapi.yaml)
-[ -z "$staged" ] && exit 0
+# Arquitectura: si además toca back/, `lint-imports` (import-linter) debe pasar.
+check_back() {
+  regen="cd back && uv run python -m turnix_back.openapi_export"
 
-regen="cd back && uv run python -m turnix_back.openapi_export"
+  if ! command -v uv >/dev/null 2>&1; then
+    echo "✖ Este commit toca back/ o docs/contracts/openapi.yaml y hace falta 'uv'"
+    echo "  en el PATH para comprobar el contrato OpenAPI y la arquitectura del back."
+    echo "  Instálalo (https://docs.astral.sh/uv/) y repite el commit."
+    exit 1
+  fi
 
-if ! command -v uv >/dev/null 2>&1; then
-  echo "✖ Este commit toca back/ o docs/contracts/openapi.yaml y hace falta 'uv'"
-  echo "  en el PATH para comprobar que el contrato OpenAPI está al día."
-  echo "  Instálalo (https://docs.astral.sh/uv/) y repite el commit."
-  exit 1
+  if ! (cd "$top/back" && uv run --frozen python -m turnix_back.openapi_export --check); then
+    echo "✖ docs/contracts/openapi.yaml está desactualizado respecto al back."
+    echo "  Regenéralo y añádelo al commit:"
+    echo "    $regen"
+    echo "    git add docs/contracts/openapi.yaml"
+    exit 1
+  fi
+
+  [ -z "$(git diff --cached --name-only -- back/)" ] && return 0
+
+  if ! (cd "$top/back" && uv run --frozen lint-imports); then
+    echo "✖ El back viola las reglas de arquitectura (import-linter)."
+    echo "  Para ver las violaciones, ejecuta:"
+    echo "    cd back && uv run lint-imports"
+    exit 1
+  fi
+}
+
+# Front: si el commit toca front/, deben pasar `pnpm lint` y `pnpm typecheck`.
+check_front() {
+  if ! command -v pnpm >/dev/null 2>&1; then
+    echo "✖ Este commit toca front/ y hace falta 'pnpm' en el PATH para"
+    echo "  ejecutar 'pnpm lint' y 'pnpm typecheck' del front."
+    echo "  Instálalo (https://pnpm.io/installation), ejecuta 'pnpm install'"
+    echo "  en front/ y repite el commit."
+    exit 1
+  fi
+
+  for script in lint typecheck; do
+    if ! pnpm --dir "$top/front" "$script"; then
+      echo "✖ 'pnpm $script' del front ha fallado. Corrige los errores y repite el commit."
+      echo "  Para reproducirlo: cd front && pnpm $script"
+      exit 1
+    fi
+  done
+}
+
+if [ -n "$(git diff --cached --name-only -- back/ docs/contracts/openapi.yaml)" ]; then
+  check_back
 fi
 
-top=$(git rev-parse --show-toplevel) || exit 1
-if ! (cd "$top/back" && uv run --frozen python -m turnix_back.openapi_export --check); then
-  echo "✖ docs/contracts/openapi.yaml está desactualizado respecto al back."
-  echo "  Regenéralo y añádelo al commit:"
-  echo "    $regen"
-  echo "    git add docs/contracts/openapi.yaml"
-  exit 1
+if [ -n "$(git diff --cached --name-only -- front/)" ]; then
+  check_front
 fi
+
+exit 0

@@ -24,6 +24,7 @@ arch/
 │   ├── network/              ← VPC, subred, acceso privado a servicios
 │   ├── database/             ← Cloud SQL PostgreSQL, usuarios, backups
 │   ├── run-service/          ← Cloud Run service genérico (usado por back y solver)
+│   ├── run-job/              ← Cloud Run job genérico con SA existente (job de administración del back)
 │   ├── tasks-queue/          ← cola de Cloud Tasks
 │   ├── hosting/              ← Firebase Hosting site
 │   ├── ci-identity/          ← Workload Identity Federation de GitHub + SA de despliegue del front y del back
@@ -36,8 +37,10 @@ arch/
 │   └── prod/
 ├── scripts/
 │   ├── create-release.sh     ← releases GitFlow: rama release/X.Y.Z + PRs a main y develop; tag tras el merge
+│   ├── dev-local.sh          ← arranque local: Postgres (Docker), migraciones, emulador de Auth, superadmin, back y front
 │   └── tests/
-│       └── create_release_test.sh ← test con remoto bare local y gh/uv falsos
+│       ├── create_release_test.sh ← test con remoto bare local y gh/uv falsos
+│       └── dev_local_test.sh ← test con docker, uv, pnpm, firebase, curl y ss falsos
 └── bootstrap/                ← bucket de estado y APIs base (se aplica una sola vez, a mano)
 
 Los scripts de publicación del back (`back-version.sh` y `deploy-back.sh`) viven en
@@ -47,7 +50,7 @@ front/scripts/deploy.sh en el front. arch/ y .github/ solo los invocan.
 .github/                      ← CI/CD (responsabilidad de arch/)
 ├── workflows/
 │   ├── front-checks.yml      ← comprobaciones del front (workflow_call): única definición
-│   ├── back-checks.yml       ← comprobaciones del back (workflow_call): ruff, mypy, pytest, contrato OpenAPI; puerta de deploy-back.yml
+│   ├── back-checks.yml       ← comprobaciones del back (workflow_call): ruff, mypy, lint-imports (arquitectura), db-test del docker-compose.yml de back/ y pytest, contrato OpenAPI; puerta de deploy-back.yml
 │   ├── ci.yml                ← PRs contra develop y main: jobs front, back y workflows; nunca despliega
 │   ├── deploy-front.yml      ← push a main + workflow_dispatch: checks → deploy en dev (BACK_API_URL → VITE_API_BASE_URL)
 │   └── deploy-back.yml       ← push a main + workflow_dispatch: back-checks → back/scripts/back-version.sh → back/scripts/deploy-back.sh → verify-back.sh
@@ -71,7 +74,7 @@ front/scripts/deploy.sh en el front. arch/ y .github/ solo los invocan.
 ## Requisitos de seguridad (no negociables)
 
 - **Una service account por componente** con permisos mínimos:
-  - `back`: cliente de Cloud SQL, acceso a sus propios secretos, crear tareas en la cola y `iam.serviceAccountUser` sobre la SA de invocación de Cloud Tasks.
+  - `back`: cliente y usuario IAM de Cloud SQL (`roles/cloudsql.client` y `roles/cloudsql.instanceUser`: se conecta con el Cloud SQL Python Connector y autenticación IAM, **sin ninguna contraseña ni secreto de BD**), administración de usuarios de Firebase Auth (`roles/firebaseauth.admin`: crear cuentas y enlaces de contraseña), acceso a sus propios secretos, crear tareas en la cola y `iam.serviceAccountUser` sobre la SA de invocación de Cloud Tasks. Su job de administración (`turnix-<entorno>-back-admin`) usa la misma SA y no tiene bindings de invocación.
   - SA de invocación de Cloud Tasks: `run.invoker` **solo** sobre el `solver`.
   - `solver`: sin acceso a Cloud SQL ni a secretos de BD; solo emite tokens OIDC propios para los callbacks (que el `back` verifica en la aplicación).
 - `solver`: ingress interno / sin acceso público (`allUsers` prohibido).
@@ -95,7 +98,8 @@ terraform -chdir=envs/dev init -backend-config=backend.hcl
 terraform -chdir=envs/dev plan -out=tfplan    # permitido; revisar el plan antes de pedir el apply
 
 # Verificación sin credenciales, en cada raíz/módulo (bootstrap, modules/hosting, modules/ci-identity,
-# modules/registry, modules/run-service, envs/dev)
+# modules/registry, modules/run-service, modules/run-job, modules/network, modules/database,
+# modules/identity, envs/dev)
 terraform fmt -check -recursive
 terraform -chdir=bootstrap init -backend=false
 terraform -chdir=bootstrap validate
@@ -112,6 +116,18 @@ terraform -chdir=modules/registry test
 terraform -chdir=modules/run-service init -backend=false
 terraform -chdir=modules/run-service validate
 terraform -chdir=modules/run-service test
+terraform -chdir=modules/run-job init -backend=false
+terraform -chdir=modules/run-job validate
+terraform -chdir=modules/run-job test
+terraform -chdir=modules/network init -backend=false
+terraform -chdir=modules/network validate
+terraform -chdir=modules/network test
+terraform -chdir=modules/database init -backend=false
+terraform -chdir=modules/database validate
+terraform -chdir=modules/database test
+terraform -chdir=modules/identity init -backend=false
+terraform -chdir=modules/identity validate
+terraform -chdir=modules/identity test
 terraform -chdir=envs/dev init -backend=false
 terraform -chdir=envs/dev validate
 terraform -chdir=envs/dev test
@@ -122,14 +138,18 @@ terraform -chdir=envs/dev test
 tflint --init && tflint --recursive --config "$(pwd)/.tflint.hcl"
 checkov -d .                  # o: trivy config .
 shellcheck envs/dev/tests/*.sh scripts/*.sh scripts/tests/*.sh
-bash envs/dev/tests/import_test.sh   # import de Firebase y entradas de module.ci_identity y module.back en el plan
+bash envs/dev/tests/import_test.sh   # import de Firebase y entradas internas de los módulos (ci_identity, back, network, database, identity, back_admin) en el plan
 bash scripts/tests/create_release_test.sh   # create-release.sh con remoto bare local y gh/uv falsos
+bash scripts/tests/dev_local_test.sh        # dev-local.sh con docker, uv, pnpm, firebase, curl y ss falsos
 
 # Publicación del back en dev (requiere credenciales y aprobación del humano; ver README.md §4.1)
 gcloud auth configure-docker europe-southwest1-docker.pkg.dev
 bash ../back/scripts/deploy-back.sh <project_id> europe-southwest1 [version]   # version por defecto: back/scripts/back-version.sh
 # Tests de los scripts de publicación del back (pytest con git, docker y gcloud falsos; son del agente de back/)
 (cd ../back && uv run pytest tests/unit/scripts)
+
+# Arranque local de todo Turnix (sin recursos reales; ver README.md §11 y docs/guides/local-dev.md)
+bash scripts/dev-local.sh [--reset]
 
 # Releases (siempre mediante la skill create-release; ver README.md §10). Push y PRs reales:
 # solo con confirmación del humano. Nunca merge ni push --force.

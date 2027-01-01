@@ -30,6 +30,9 @@ DEPLOY_VARS = (
     "GCP_WORKLOAD_IDENTITY_PROVIDER",
     "GCP_DEPLOY_SERVICE_ACCOUNT",
     "BACK_API_URL",
+    # Configuración web de Firebase Auth (design D11 de front-auth).
+    "FIREBASE_API_KEY",
+    "FIREBASE_AUTH_DOMAIN",
 )
 
 DEPLOY_BACK_VARS = (
@@ -205,6 +208,7 @@ class BackChecksTest(unittest.TestCase):
             "uv run ruff check .",
             "uv run ruff format --check .",
             "uv run mypy src",
+            "uv run lint-imports",
             "uv run pytest",
             "uv run python -m turnix_back.openapi_export --check",
         ]
@@ -214,6 +218,29 @@ class BackChecksTest(unittest.TestCase):
             self.assertIn(command, runs, f"falta el paso '{command}'")
             positions.append(runs.index(command))
         self.assertEqual(positions, sorted(positions), "los pasos no están en el orden esperado")
+
+    def test_architecture_step_between_mypy_and_pytest(self):
+        """Design D10 de back-auth-users: import-linter tras mypy y antes de pytest."""
+        idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == "uv run lint-imports")
+        self.assertGreaterEqual(idx, 0, "falta el paso 'uv run lint-imports'")
+        self.assertEqual(steps(self.job)[idx].get("name"), "Arquitectura (import-linter)")
+        mypy_idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == "uv run mypy src")
+        pytest_idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == "uv run pytest")
+        self.assertLess(mypy_idx, idx)
+        self.assertLess(idx, pytest_idx)
+
+    def test_starts_versioned_test_database_before_pytest(self):
+        """Tarea 4.2 de back-auth-users: db-test del docker-compose.yml de back/ antes de pytest."""
+        cmd = "docker compose up -d --wait db-test"
+        idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == cmd)
+        self.assertGreaterEqual(idx, 0, f"falta el paso '{cmd}'")
+        self.assertNotIn("working-directory", steps(self.job)[idx],
+                         "usa el working-directory back/ del job (compose versionado)")
+        sync_idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == "uv sync --frozen")
+        pytest_idx = step_index(self.job, lambda s: str(s.get("run", "")).strip() == "uv run pytest")
+        self.assertLess(sync_idx, idx)
+        self.assertLess(idx, pytest_idx)
+        self.assertNotIn("services", self.job, "la BD sale del compose versionado, no de services:")
 
     def test_checkout_without_persisted_credentials(self):
         idx = step_index(self.job, lambda s: str(s.get("uses", "")).startswith("actions/checkout@"))
@@ -389,6 +416,42 @@ class DeployFrontTest(unittest.TestCase):
             steps(self.deploy)[idx].get("env", {}).get("VITE_API_BASE_URL"),
             "${{ vars.BACK_API_URL }}",
         )
+
+    def test_validates_firebase_auth_vars_before_authenticating(self):
+        """Design D11 de front-auth: sin FIREBASE_API_KEY o FIREBASE_AUTH_DOMAIN el
+        job falla antes de autenticarse."""
+        auth_idx = step_index(
+            self.deploy,
+            lambda s: str(s.get("uses", "")).startswith("google-github-actions/auth@"),
+        )
+        for var in ("FIREBASE_API_KEY", "FIREBASE_AUTH_DOMAIN"):
+            with self.subTest(var=var):
+                self.assertEqual(self.deploy.get("env", {}).get(var), "${{ vars.%s }}" % var)
+                validate_idx = step_index(
+                    self.deploy,
+                    lambda s, v=var: "exit 1" in str(s.get("run", ""))
+                    and re.search(r"\b%s\b" % v, str(s.get("run", ""))),
+                )
+                self.assertGreaterEqual(validate_idx, 0, "falta validar %s" % var)
+                self.assertLess(validate_idx, auth_idx)
+
+    def test_publish_step_passes_firebase_auth_config(self):
+        """Design D11 de front-auth: la configuración web de Firebase llega al build."""
+        idx = step_index(
+            self.deploy,
+            lambda s: 'front/scripts/deploy.sh "$GCP_PROJECT_ID" "$FIREBASE_SITE_ID" dev'
+            in str(s.get("run", "")),
+        )
+        self.assertGreaterEqual(idx, 0, "falta la publicación con front/scripts/deploy.sh")
+        env = steps(self.deploy)[idx].get("env", {})
+        expected = {
+            "VITE_FIREBASE_API_KEY": "${{ vars.FIREBASE_API_KEY }}",
+            "VITE_FIREBASE_AUTH_DOMAIN": "${{ vars.FIREBASE_AUTH_DOMAIN }}",
+            "VITE_FIREBASE_PROJECT_ID": "${{ vars.GCP_PROJECT_ID }}",
+        }
+        for name, value in expected.items():
+            with self.subTest(var=name):
+                self.assertEqual(env.get(name), value)
 
     def test_no_hardcoded_environment_identifiers(self):
         text = raw(DEPLOY)

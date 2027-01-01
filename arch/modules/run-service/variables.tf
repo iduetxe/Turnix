@@ -100,3 +100,18 @@ variable "deletion_protection" {
   type        = bool
   default     = true
 }
+
+variable "vpc_egress" {
+  description = "Salida a la VPC con Direct VPC egress: red, subred y egress (PRIVATE_RANGES_ONLY o ALL_TRAFFIC). null = sin salida a la VPC."
+  type = object({
+    network    = string
+    subnetwork = string
+    egress     = string
+  })
+  default = null
+
+  validation {
+    condition     = var.vpc_egress == null || contains(["PRIVATE_RANGES_ONLY", "ALL_TRAFFIC"], try(var.vpc_egress.egress, ""))
+    error_message = "vpc_egress.egress debe ser PRIVATE_RANGES_ONLY o ALL_TRAFFIC."
+  }
+}

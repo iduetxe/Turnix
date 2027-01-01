@@ -30,6 +30,10 @@ RUN groupadd --system --gid 10001 app \
 WORKDIR /app
 COPY --from=build --chown=app:app /app/.venv /app/.venv
 COPY --from=build --chown=app:app /app/src /app/src
+# Migraciones y CLI de administración en el job (`--args="alembic,upgrade,head"`,
+# `--args="turnix-back,create-superadmin,..."`; design D8 de back-auth-users).
+COPY --chown=app:app alembic.ini ./
+COPY --chown=app:app alembic ./alembic
 USER 10001:10001
 EXPOSE 8080
 # Forma shell para expandir PORT (Cloud Run la fija; 8080 por defecto).

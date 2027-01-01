@@ -6,3 +6,17 @@ site_id    = "turnix-dev-web"
 # Id numérico del repositorio de GitHub autorizado a desplegar (valor ficticio).
 # Se obtiene con: gh api repos/<owner>/<repo> --jq .id
 github_repository_id = "123456789"
+
+# Red privada (auth-database-infra): subred de salida de Cloud Run y rango de acceso
+# privado a servicios de Cloud SQL. No deben solaparse.
+network_run_subnet_cidr      = "10.10.0.0/26"
+network_private_service_cidr = "10.20.0.0/20"
+
+# Cloud SQL de dev: el tier más barato y sin PITR.
+db_tier         = "db-f1-micro"
+db_pitr_enabled = false
+
+# Personas que consultan la BD con Cloud SQL Studio (usuario IAM, sin contraseña).
+# Valor ficticio y comentado (sin personas por defecto): descomenta y pon los emails
+# reales solo en terraform.tfvars (no versionado).
+# db_studio_users = ["ana.perez@example.com"]

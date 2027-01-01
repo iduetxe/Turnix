@@ -8,6 +8,17 @@ output "default_url" {
   value       = module.hosting.default_url
 }
 
+output "firebase_api_key" {
+  description = "API key web de la app web de Firebase del front: valor de la variable FIREBASE_API_KEY del entorno dev de GitHub (terraform output -raw firebase_api_key). Es pública (va en el bundle); sensitive solo para no imprimirla en planes ni registros."
+  value       = module.hosting.firebase_api_key
+  sensitive   = true
+}
+
+output "firebase_auth_domain" {
+  description = "authDomain de Firebase Auth de la app web del front: valor de la variable FIREBASE_AUTH_DOMAIN del entorno dev de GitHub."
+  value       = module.hosting.firebase_auth_domain
+}
+
 output "workload_identity_provider" {
   description = "Proveedor de Workload Identity para GitHub Actions: valor de la variable GCP_WORKLOAD_IDENTITY_PROVIDER del entorno dev de GitHub."
   value       = module.ci_identity.workload_identity_provider
@@ -36,4 +47,24 @@ output "back_deploy_service_account_email" {
 output "region" {
   description = "Región de Google Cloud del entorno: valor de la variable GCP_REGION del entorno dev de GitHub."
   value       = var.region
+}
+
+output "db_instance_connection_name" {
+  description = "Nombre de conexión de Cloud SQL (<proyecto>:<región>:turnix-dev-db): valor de DB_INSTANCE_CONNECTION_NAME del back."
+  value       = module.database.connection_name
+}
+
+output "db_name" {
+  description = "Base de datos del back: valor de DB_NAME."
+  value       = module.database.database_name
+}
+
+output "db_user" {
+  description = "Usuario IAM de BD de la SA del back (email sin .gserviceaccount.com): valor de DB_USER. No es una credencial."
+  value       = module.database.iam_service_account_user_names["back"]
+}
+
+output "back_admin_job_name" {
+  description = "Job de administración del back (gcloud run jobs execute <job> --args=...)."
+  value       = module.back_admin.job_name
 }

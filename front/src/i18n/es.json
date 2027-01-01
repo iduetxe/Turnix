@@ -8,5 +8,127 @@
     "loading": "Comprobando conexión con el API…",
     "ok": "API: pong (versión {{version}})",
     "error": "No se pudo conectar con el API"
+  },
+  "notFound": {
+    "title": "Página no encontrada",
+    "description": "La dirección que has abierto no existe.",
+    "backHome": "Volver al inicio"
+  },
+  "form": {
+    "required": "obligatorio"
+  },
+  "layout": {
+    "logoAlt": "Turnix",
+    "greeting": "Hola, {{name}}",
+    "signOut": "Cerrar sesión"
+  },
+  "uiCatalog": {
+    "title": "Catálogo de componentes",
+    "intro": "Paleta y componentes base de Turnix en todos sus estados. Esta página solo existe fuera de producción.",
+    "palette": {
+      "title": "Paleta",
+      "turnixBlue": "Azul Turnix",
+      "mint": "Verde Menta",
+      "lavender": "Lavanda Suave",
+      "coral": "Coral Claro",
+      "cream": "Crema Cálido",
+      "neutralGray": "Gris Neutro",
+      "abyss": "Azul Abisal"
+    },
+    "input": {
+      "title": "Campos de texto",
+      "normal": "Nombre del servicio",
+      "hint": "Nombre corto",
+      "hintText": "Se muestra en la vista móvil",
+      "error": "Correo electrónico",
+      "errorText": "Escribe un correo electrónico válido",
+      "required": "Nombre de contacto",
+      "disabled": "Identificador del servicio",
+      "disabledValue": "urgencias-01"
+    },
+    "select": {
+      "title": "Selectores",
+      "normal": "Temporada",
+      "hint": "Temporada de verano",
+      "hintText": "Afecta a la dotación de fin de semana",
+      "error": "Temporada de Navidad",
+      "errorText": "Elige la temporada que se aplica",
+      "required": "Temporada de Semana Santa",
+      "disabled": "Temporada del periodo publicado",
+      "normalActivity": "Actividad normal",
+      "lowActivity": "Baja actividad"
+    },
+    "textarea": {
+      "title": "Áreas de texto",
+      "normal": "Comentario",
+      "hint": "Observaciones",
+      "hintText": "Opcional: lo verá quien revise la petición",
+      "error": "Motivo",
+      "errorText": "Indica el motivo de la petición",
+      "required": "Descripción de la petición",
+      "disabled": "Notas del cuadrante publicado"
+    },
+    "buttons": {
+      "title": "Botones",
+      "medium": "Tamaño mediano (md)",
+      "small": "Tamaño pequeño (sm)",
+      "disabledTitle": "Deshabilitado",
+      "primary": "Guardar",
+      "secondary": "Generar cuadrante",
+      "outline": "Exportar",
+      "danger": "Eliminar",
+      "disabled": "Publicar"
+    }
+  },
+  "auth": {
+    "loading": "Cargando…",
+    "notConfigured": {
+      "title": "La aplicación no está configurada",
+      "description": "Falta la configuración de acceso. Avisa a la persona que administra Turnix."
+    },
+    "login": {
+      "title": "Accede a Turnix",
+      "email": "Email",
+      "password": "Contraseña",
+      "submit": "Iniciar sesión",
+      "submitting": "Entrando…",
+      "forgotPassword": "¿Has olvidado tu contraseña?",
+      "expired": "Tu sesión ha caducado. Vuelve a iniciar sesión.",
+      "errors": {
+        "emailRequired": "Escribe tu email",
+        "emailInvalid": "Escribe un email válido, por ejemplo nombre@ejemplo.com",
+        "passwordRequired": "Escribe tu contraseña",
+        "invalidCredentials": "El email o la contraseña no son correctos",
+        "tooManyRequests": "Has hecho demasiados intentos. Espera unos minutos antes de volver a intentarlo.",
+        "network": "No se ha podido conectar. Revisa tu conexión y vuelve a intentarlo.",
+        "userDisabled": "Tu cuenta está desactivada. Contacta con tu administrador.",
+        "unknown": "No se ha podido iniciar sesión. Vuelve a intentarlo."
+      }
+    },
+    "forgotPassword": {
+      "title": "¿Has olvidado tu contraseña?",
+      "intro": "Escribe tu email y te enviaremos un enlace para elegir una contraseña nueva.",
+      "email": "Email",
+      "submit": "Enviar enlace",
+      "submitting": "Enviando…",
+      "confirmation": "Si existe una cuenta con ese email, recibirás un enlace para elegir una contraseña nueva",
+      "backToLogin": "Volver al inicio de sesión",
+      "errors": {
+        "emailRequired": "Escribe tu email",
+        "emailInvalid": "Escribe un email válido, por ejemplo nombre@ejemplo.com",
+        "network": "No se ha podido conectar. Revisa tu conexión y vuelve a intentarlo.",
+        "tooManyRequests": "Has hecho demasiadas solicitudes. Espera unos minutos antes de volver a intentarlo.",
+        "unknown": "No se ha podido enviar el enlace. Vuelve a intentarlo."
+      }
+    },
+    "accessDenied": {
+      "title": "Acceso no autorizado",
+      "description": "Tu cuenta no tiene acceso a Turnix. Si crees que es un error, contacta con tu administrador.",
+      "signOut": "Cerrar sesión"
+    },
+    "me": {
+      "error": "No se han podido cargar tus datos.",
+      "retry": "Reintentar"
+    }
   }
 }

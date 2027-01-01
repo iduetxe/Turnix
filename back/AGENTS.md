@@ -10,7 +10,7 @@ API REST de Turnix desplegada en **Cloud Run**. Es la autoridad sobre los datos 
 
 - Python **3.12**, gestor de dependencias **uv** (`pyproject.toml` + `uv.lock`).
 - **FastAPI** + **Pydantic v2** (esquemas de entrada/salida).
-- **SQLAlchemy 2.x** (estilo tipado, `Mapped[...]`) + **Alembic** para migraciones; driver `psycopg` 3.
+- **SQLAlchemy 2.x** (estilo tipado, `Mapped[...]`) + **Alembic** para migraciones; driver `pg8000` (el único síncrono que admite el Cloud SQL Python Connector; también en local y tests).
 - **firebase-admin** para verificar ID tokens.
 - **google-cloud-tasks** para encolar ejecuciones del solver.
 - Exportaciones: `openpyxl` (Excel), `csv` estándar, `icalendar` (.ics); librería de PDF a decidir en el primer cambio que lo requiera (ADR).
@@ -19,37 +19,103 @@ API REST de Turnix desplegada en **Cloud Run**. Es la autoridad sobre los datos 
 
 ## Estructura
 
+El back se organiza **por módulos de dominio** (un paquete por concepto del glosario) más un paquete `core/` transversal. Esta norma no admite excepciones por módulo y la comprueba `import-linter` (`uv run lint-imports`) en local, en el hook `pre-commit` y en CI.
+
 ```
 back/
-├── pyproject.toml
+├── pyproject.toml            ← dependencias, ruff, mypy, pytest y contratos de import-linter ([tool.importlinter])
 ├── Dockerfile
 ├── docker-compose.yml        ← servicios `db` (desarrollo) y `db-test` (tests de integración)
 ├── .env.test                 ← variables de conexión a `db-test` (sin secretos reales)
-├── alembic/                  ← migraciones
+├── alembic/                  ← migraciones (env.py importa los `_models` de cada módulo)
 ├── scripts/                  ← publicación en Cloud Run (no entran en la imagen; design D8 de back-deploy-pipeline)
 │   ├── back-version.sh       ← versión publicada: <version de [project] en pyproject.toml>-<sha7>
 │   └── deploy-back.sh        ← docker build + push → gcloud run services update
 ├── src/turnix_back/
-│   ├── main.py               ← creación de la app FastAPI
-│   ├── config.py             ← settings desde variables de entorno (pydantic-settings)
-│   ├── api/                  ← routers HTTP (delgados: validan, llaman a servicios, mapean errores)
-│   │   └── internal/         ← endpoints /internal/* para callbacks del solver
-│   ├── auth/                 ← verificación de tokens, contexto de usuario, roles y tenant
-│   ├── domain/               ← reglas de negocio puras (sin I/O): validación de reglas duras, equidad, cuotas
-│   ├── services/             ← casos de uso; orquestan dominio + repositorios
-│   ├── repositories/         ← acceso a datos; siempre reciben el tenant
-│   ├── models/               ← modelos SQLAlchemy
-│   ├── schemas/              ← modelos Pydantic de la API (alineados con openapi.yaml)
-│   ├── solver_client/        ← construcción del snapshot de entrada y encolado en Cloud Tasks
-│   └── exports/              ← PDF, Excel/CSV, ICS
-└── tests/
-    ├── unit/                 ← dominio y servicios sin BD
+│   ├── main.py               ← create_app: middlewares, handlers de errores y registro de los routers de cada módulo (bajo /api/v1)
+│   ├── cli.py                ← punto de entrada CLI (`turnix-back` / `python -m turnix_back.cli`): registra los cli.py de los módulos
+│   ├── openapi_export.py     ← genera docs/contracts/openapi.yaml desde la app
+│   ├── core/                 ← transversal; NO importa ningún módulo
+│   │   ├── config.py           Settings (pydantic-settings) y dependencia get_settings
+│   │   ├── database.py         engine, sesión por petición, session_scope() para CLI, Base declarativa, mixins (id UUID, timestamps)
+│   │   ├── security.py         Protocol TokenVerifier + implementación firebase-admin (verificación local del ID token)
+│   │   ├── firebase.py         Protocol IdentityProvider + implementación Admin SDK (buscar/crear cuenta, enlace de contraseña)
+│   │   ├── errors.py           excepciones base (NotFoundError, UnauthorizedError, ForbiddenError, ConflictError, ValidationError) y handler problem+json
+│   │   ├── normalization.py    reglas de normalización de campos (única definición)
+│   │   ├── types.py            tipos Pydantic (Email, PersonName) y de columna SQLAlchemy (EmailType, PersonNameType) sobre normalization
+│   │   └── logging.py          logs JSON con request_id
+│   ├── health/               ← router.py, schemas.py (GET /health, GET /api/v1/ping)
+│   ├── users/                ← módulo de plataforma; dependencies.py tiene get_current_user (401/403), que usan todos los módulos
+│   └── <módulo>/             ← módulo tipo (p. ej. users/):
+│       ├── router.py           endpoints HTTP del módulo
+│       ├── service.py          casos de uso y transacción
+│       ├── _repository.py      consultas (privado del módulo)
+│       ├── _models.py          modelos SQLAlchemy (privado del módulo)
+│       ├── schemas.py          modelos Pydantic de entrada/salida (alineados con openapi.yaml)
+│       ├── exceptions.py       errores del módulo (heredan de core/errors.py)
+│       ├── domain.py           opcional: reglas de negocio puras
+│       ├── dependencies.py     opcional: composición para FastAPI
+│       ├── cli.py              opcional: subcomandos del CLI
+│       └── internal_router.py  opcional: endpoints /internal/* (callbacks del solver)
+└── tests/                    ← espejo de src/turnix_back/
+    ├── unit/<módulo>/test_<fichero>.py         sin BD ni red
     │   └── scripts/          ← tests de scripts/ con git, docker y gcloud falsos (sin GCP)
-    ├── integration/          ← API + Postgres real
+    ├── integration/<módulo>/test_<fichero>.py  API + PostgreSQL real
     └── contract/             ← conformidad con docs/contracts/
 ```
 
-Dependencias permitidas entre capas: `api → services → (domain, repositories, solver_client, exports)`; `domain` no importa nada de infraestructura.
+### Módulos
+
+- Un módulo por concepto del glosario, con nombre en inglés, en plural y en `snake_case` (`users`, `services`, `workers`...). El módulo del tenant es `services/` con su `service.py`, sin excepciones: no existe una capa técnica `services/`.
+- Los ficheros tienen **nombre fijo**. `router.py`, `service.py`, `_repository.py`, `_models.py`, `schemas.py` y `exceptions.py` son los ficheros del módulo (se crean los que el módulo necesita); `domain.py`, `dependencies.py`, `cli.py` e `internal_router.py` son opcionales y solo existen si hacen falta. No se inventan otros nombres.
+- Un fichero que crece pasa a **paquete con el mismo nombre** (`service.py` → `service/__init__.py` + submódulos); las reglas siguen aplicando igual.
+
+### Responsabilidades y dirección de capas
+
+Dentro de un módulo, cada capa solo importa capas inferiores:
+
+```
+router | internal_router | cli  →  dependencies  →  service  →  domain | _repository  →  _models  →  schemas | exceptions
+```
+
+- `router`: valida con `schemas`, declara el rol requerido y llama al `service`. **No** toca la sesión, el `_repository`, los `_models` ni `core.database`. No hace `try/except` para mapear errores.
+- `service`: casos de uso; orquesta `domain` y `_repository`; es dueño de la transacción (commit/rollback).
+- `_repository`: consultas SQLAlchemy; sin commit ni reglas de negocio. En módulos de tenant recibe `service_id` obligatorio en cada método.
+- `domain.py`: reglas puras, sin I/O; no importa `_repository`, `_models` ni `core.database`.
+- `exceptions.py`: hereda de las excepciones base de `core/errors.py`. El mapeo a HTTP (`application/problem+json`) es central, registrado en `main.py`.
+- `dependencies.py`: compone `sesión → _repository → service` para FastAPI. `cli.py` usa la misma composición con `core.database.session_scope()`.
+- `core/` es transversal: no importa ningún módulo. Los módulos pueden importar `core`; `main.py`, `cli.py` y `openapi_export.py` importan módulos y `core`.
+
+### Reglas entre módulos
+
+- Un módulo solo usa de otro su `service.py`, `schemas.py`, `exceptions.py` y `dependencies.py` (p. ej. el router de cualquier módulo reutiliza `users.dependencies.get_current_user`); es una regla general, sin excepciones por módulo. **Nunca** su `_repository` ni sus `_models`: el guion bajo los hace privados y `import-linter` lo impide para todos los módulos, presentes y futuros (contrato `private_modules`).
+- Los modelos de distintos módulos se relacionan por FK y `relationship("Nombre")` en cadena (sin importar el modelo de otro módulo).
+- Sin ciclos entre módulos.
+- **Autenticación:** `get_current_user` (ID token → usuario activo de la BD; 401 sin token o con token inválido, 403 si el uid no existe o está desactivado) vive en `users/dependencies.py` y se aplica por endpoint. El futuro módulo `auth/` (autorización por Servicio, 404/403) importará `users`, **nunca al revés**: si `users` importase `auth` habría un ciclo.
+- `alembic/env.py` importa los `_models` de cada módulo; queda fuera del paquete `turnix_back` y no rompe la regla. En ejecución los modelos se cargan porque cada `_repository` importa los suyos y `main.py`/`cli.py` importan todos los módulos.
+
+### Módulos de plataforma y módulos de tenant
+
+- **Plataforma** (sin `service_id`): `users` y, en el futuro, `services`. Sus rutas no llevan tenant (`/api/v1/me`, alta de Servicios).
+- **Tenant**: todos los demás. Sus tablas tienen `service_id`, cada método de su `_repository` recibe `service_id` obligatorio y sus routers cuelgan de `/api/v1/services/{service_id}/...` ([ADR 0002](../docs/adr/0002-autorizacion-bd-servicio-en-ruta.md)).
+
+### Normalización de campos
+
+- Las reglas de normalización viven **solo** en `core/normalization.py` (`normalize_email`: minúsculas, sin ningún carácter de espacio y formato validado; `normalize_name`: trim de los extremos, vacío → error). Nadie las reimplementa.
+- Los `schemas` y los argumentos del CLI usan los tipos `Email` y `PersonName` de `core/types.py`; las columnas usan `EmailType` y `PersonNameType`, que normalizan al escribir y al buscar. Los errores de normalización son `ValidationError` de `core/errors.py` (422 en la API, código ≠ 0 en el CLI).
+
+### Comprobación automática (import-linter)
+
+Los contratos están en `[tool.importlinter]` de `pyproject.toml`:
+
+1. **Capas dentro de cada módulo** (`layers`, `containers = turnix_back.*`, todas las capas opcionales): la dirección de capas de arriba.
+2. **Los routers no acceden a datos** (`forbidden`, indirectos permitidos): `router`/`internal_router` no importan `_repository`, `_models` ni `core.database`.
+3. **`domain` es puro** (`forbidden`): `domain` no importa `_repository`, `_models` ni `core.database`.
+4. **`_repository` y `_models` son privados de su módulo** (`private_modules`).
+5. **Primer nivel** (`layers`, `exhaustive = true`): `main : cli : openapi_export` → módulos → `core`.
+6. **Sin ciclos entre módulos** (`acyclic_siblings`).
+
+**Registrar un módulo nuevo:** al crear `src/turnix_back/<módulo>/`, añádelo a la capa de módulos del contrato «Primer nivel» en `pyproject.toml` (la segunda línea de `layers`, separada por ` : `), p. ej. `"(auth) : users : health : workers"`. Si se olvida, `uv run lint-imports` falla con «The following modules are not listed as layers». Los módulos todavía no creados se listan entre paréntesis (capa opcional); al crearlos se pueden dejar así o quitar los paréntesis. El resto de contratos cubren el módulo nuevo sin tocar nada, porque usan comodines. Ningún contrato se relaja ni se añaden `ignore_imports` para hacer pasar código.
 
 ## Convenciones
 
@@ -65,13 +131,13 @@ Dependencias permitidas entre capas: `api → services → (domain, repositories
 
 - Toda tabla con datos de un Servicio tiene `service_id NOT NULL` con índice y FK.
 - Los repositorios **exigen** el contexto de tenant; no existen consultas "globales" sobre datos de tenant fuera de tareas administrativas explícitas.
-- Cada endpoint declara el rol requerido (Superadministrador / Administrador / Trabajador). El Superadministrador (`SuperAdmin`) no pertenece a ningún Servicio: opera sobre el Servicio activo que haya elegido, con los mismos permisos que su Administrador, y es el único que puede crear Servicios y sus Administradores. El tenant de cada petición se resuelve siempre en el back (pertenencia o Servicio activo validado), nunca a partir de un `service_id` sin validar enviado por el cliente. Un Trabajador solo ve sus propios datos personales (peticiones, balance) y el cuadrante **publicado** de su Servicio.
+- Cada endpoint declara el rol requerido (Superadministrador / Administrador / Trabajador). El Superadministrador (`SuperAdmin`) no pertenece a ningún Servicio: opera en cualquier Servicio con los mismos permisos que su Administrador, indicando el Servicio en la ruta (`/api/v1/services/{service_id}/...`), y es el único que puede crear Servicios y sus Administradores. No hay estado de Servicio elegido en el back ni en el token ([ADR 0002](../docs/adr/0002-autorizacion-bd-servicio-en-ruta.md)). El tenant de cada petición es el `service_id` de la ruta, que el back valida (pertenencia del usuario o rol `SuperAdmin`) antes de cualquier acceso a datos: sin acceso, `404`; con acceso pero sin el rol que exige la operación, `403`. Un Trabajador solo ve sus propios datos personales (peticiones, balance) y el cuadrante **publicado** de su Servicio.
 - Endpoints `/internal/*`: solo aceptan el token OIDC de la service account del solver; nunca expuestos al front.
-- Cada cambio que añade un endpoint o tabla de tenant añade un test de aislamiento (un usuario de otro Servicio recibe 404/403) y, cuando aplique, que el Superadministrador solo accede a los datos de su Servicio activo.
+- Cada cambio que añade un endpoint o tabla de tenant añade un test de aislamiento (un usuario de otro Servicio recibe 404/403) y, cuando aplique, que el Superadministrador solo accede a los datos del Servicio de la ruta.
 
 ## Reglas de negocio
 
-- La validación de reglas duras (PRD §4.1) del editor manual vive en `domain/` y es **la autoridad**: el front puede anticipar avisos, pero el back decide.
+- La validación de reglas duras (PRD §4.1) del editor manual vive en el `domain.py` de su módulo y es **la autoridad**: el front puede anticipar avisos, pero el back decide.
 - El back **nunca** publica un cuadrante que viole una regla dura.
 - La publicación es transaccional: consolida contadores anuales por día (L–D + Festivos) y marca el cuadrante como publicado en la misma transacción.
 - Los turnos de apoyo de mañana no generan saliente ni computan en equidad.
@@ -97,6 +163,7 @@ uv run alembic upgrade head               # aplicar migraciones
 uv run fastapi dev src/turnix_back/main.py
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src
+uv run lint-imports                       # arquitectura por módulos (import-linter)
 docker compose up -d db-test              # necesario para los tests de integración
 uv run pytest                             # unitarios + integración + contrato
 uv run pytest tests/unit/scripts          # tests de scripts/ (herramientas falsas, sin GCP)
@@ -112,34 +179,35 @@ bash scripts/deploy-back.sh <project_id> europe-southwest1 [version]   # version
 **Ninguna tarea está terminada sin al menos un test unitario que la compruebe.**
 
 - **Herramienta:** `pytest` (+ `pytest-asyncio` para código async).
-- **Ubicación:** `tests/unit/`, replicando la ruta de `src/turnix_back/` (p. ej. `src/turnix_back/domain/post_shift_rest.py` → `tests/unit/domain/test_post_shift_rest.py`).
+- **Ubicación:** `tests/unit/`, replicando la ruta de `src/turnix_back/` (p. ej. `src/turnix_back/users/service.py` → `tests/unit/users/test_service.py`; `src/turnix_back/core/config.py` → `tests/unit/core/test_config.py`).
 - **Qué cuenta como unitario:** sin base de datos, sin red, sin Firebase ni Cloud Tasks. Se prueba una función o clase aislada; las dependencias de infraestructura (repositorios, cliente de Cloud Tasks, verificador de tokens) se sustituyen por fakes en memoria o `unittest.mock`. Debe ejecutarse en milisegundos.
 - **Qué se prueba según la capa:**
-  - `domain/`: la regla de negocio directamente, con datos mínimos (p. ej. una guardia de 17h el día D bloquea al trabajador el D+1; un apoyo de mañana no).
-  - `services/`: el caso de uso con repositorios falsos (p. ej. que publicar consolida los contadores y rechaza un cuadrante con violaciones).
-  - `api/`: el router con `TestClient` y el servicio sustituido por `app.dependency_overrides`, comprobando códigos HTTP, validación y control de rol.
-  - `solver_client/` y `exports/`: la transformación de datos (snapshot de entrada, filas de Excel, eventos .ics) a partir de objetos en memoria.
+  - `domain.py`: la regla de negocio directamente, con datos mínimos (p. ej. una guardia de 17h el día D bloquea al trabajador el D+1; un apoyo de mañana no).
+  - `service.py`: el caso de uso con repositorios falsos (p. ej. que publicar consolida los contadores y rechaza un cuadrante con violaciones).
+  - `router.py`: el router con `TestClient` y el servicio sustituido por `app.dependency_overrides`, comprobando códigos HTTP, validación y control de rol.
+  - Transformaciones de datos (snapshot de entrada del solver, filas de Excel, eventos .ics): a partir de objetos en memoria.
 - **Forma del test:** nombre `test_<comportamiento>_<condición>` (p. ej. `test_on_call_shift_blocks_next_day_morning`), estructura *Arrange / Act / Assert*, una expectativa principal por test, datos ficticios con factorías en `tests/factories.py`.
 - **Ciclo:** se escribe el test primero, se ve fallar, se implementa y se ve pasar (TDD). Un bug corregido lleva un test que lo reproduce.
 - **Comando:** `uv run pytest tests/unit` debe pasar en verde antes de dar la tarea por cerrada; el informe final indica qué tests se añadieron.
 
 ## Tests de integración con PostgreSQL en Docker (obligatorios)
 
-Además del unitario, **toda tarea que toque endpoints, repositorios, modelos, migraciones o consultas debe tener al menos un test de integración** que la compruebe contra una base de datos PostgreSQL real levantada en local con Docker. Solo las tareas que se limitan a lógica pura (`domain/`, transformaciones sin I/O) quedan exentas.
+Además del unitario, **toda tarea que toque endpoints, repositorios, modelos, migraciones o consultas debe tener al menos un test de integración** que la compruebe contra una base de datos PostgreSQL real levantada en local con Docker. Solo las tareas que se limitan a lógica pura (`domain.py`, transformaciones sin I/O) quedan exentas.
 
 ### Infraestructura
 
 - `docker-compose.yml` define un servicio **`db-test`** separado del de desarrollo:
-  - imagen `postgres:<versión mayor de Cloud SQL>` (p. ej. `postgres:16`), fijada y alineada con `arch/`;
+  - imagen `postgres:<versión mayor de Cloud SQL>` (`postgres:17`), fijada y alineada con `arch/`;
   - puerto `5433` en el host (no choca con `db` de desarrollo en `5432`);
   - datos en `tmpfs` (rápido y siempre efímero, sin volúmenes persistentes);
   - `healthcheck` con `pg_isready` para que los tests esperen a que esté lista.
-- La conexión se lee de `.env.test` (`TEST_DATABASE_URL=postgresql+psycopg://turnix:turnix@localhost:5433/turnix_test`). Credenciales locales de usar y tirar, nunca reales.
+- La conexión se lee de `.env.test` (`TEST_DATABASE_URL=postgresql+pg8000://turnix:turnix@localhost:5433/turnix_test`). Credenciales locales de usar y tirar, nunca reales.
 
 ### Cómo se ejecutan
 
 - `tests/integration/conftest.py`:
-  - al inicio de la sesión comprueba que `db-test` responde y, si no, **falla** con un mensaje claro (“levanta la base de datos con `docker compose up -d db-test`”) — no se saltan los tests en silencio;
+  - la fixture de sesión `migrated_engine` (de la que dependen `db_session` y todo test con BD) comprueba que `db-test` responde y, si no, **falla** con un mensaje claro (“levanta la base de datos con `docker compose up -d db-test`”) — no se saltan los tests en silencio; los tests de integración solo HTTP que no usan la BD siguen pasando sin ella;
+  - `TEST_DATABASE_URL` (entorno o `.env.test`) debe apuntar a `localhost`; si no, la fixture falla;
   - aplica las migraciones reales con `alembic upgrade head` (nunca `metadata.create_all`), de modo que también se prueban las migraciones;
   - cada test se ejecuta dentro de una transacción que se revierte al terminar, para que los tests sean independientes y puedan ejecutarse en cualquier orden;
   - ofrece fixtures para crear datos con las factorías (`service`, `admin_user`, `worker_user`, otro `service` ajeno para pruebas de aislamiento).
@@ -170,7 +238,7 @@ Los tests de integración se marcan con `@pytest.mark.integration`, de modo que 
 - **Al menos un test unitario por tarea**, que falla sin la implementación.
 - **Al menos un test de integración contra PostgreSQL en Docker** en toda tarea que toque endpoints, repositorios, modelos, migraciones o consultas, incluidos los casos de error y de aislamiento multi-tenant.
 - Implementación conforme a `docs/contracts/openapi.yaml` (test de contrato en verde).
-- `ruff`, `mypy --strict` y `pytest` en verde.
+- `ruff`, `mypy --strict`, `lint-imports` (todos los contratos `KEPT`) y `pytest` en verde.
 - Migración incluida si hay cambios de esquema.
 
 ## Guardrails

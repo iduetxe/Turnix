@@ -1,18 +1,29 @@
 [project]
 name = "turnix-back"
-version = "0.3.0"
+version = "0.4.0"
 description = "API REST de Turnix (FastAPI en Cloud Run)"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.20.1",
+    "cloud-sql-python-connector[pg8000]>=1.24.4",
     "fastapi[standard]",
+    "firebase-admin>=7.8.0",
+    "pg8000>=1.31.8",
     "pydantic-settings",
+    "pydantic[email]>=2.14.4",
     "pyyaml",
+    "sqlalchemy>=2.1.10",
 ]
+
+[project.scripts]
+# Admin CLI (design D8 of back-auth-users); same as `python -m turnix_back.cli`.
+turnix-back = "turnix_back.cli:main"
 
 [dependency-groups]
 dev = [
     "httpx",
+    "import-linter>=2.18",
     "mypy",
     "pytest",
     "pytest-asyncio",
@@ -41,6 +52,12 @@ strict = true
 plugins = ["pydantic.mypy"]
 mypy_path = "src"
 
+# firebase-admin ships no type information (no py.typed nor stubs): its API is an
+# untyped boundary wrapped by core/security.py (and core/firebase.py).
+[[tool.mypy.overrides]]
+module = ["firebase_admin", "firebase_admin.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
@@ -49,3 +66,65 @@ addopts = "--strict-markers"
 markers = [
     "integration: tests HTTP contra la app real (create_app sin overrides)",
 ]
+
+# Arquitectura por módulos (back/AGENTS.md, «Estructura»). Al crear un módulo nuevo,
+# añádelo a la capa de módulos del contrato «Primer nivel» (exhaustive = true).
+# `turnix_back.*.database` designa `turnix_back.core.database`: con comodín, import-linter
+# no exige que el módulo exista todavía, y ningún módulo puede tener otro `database.py`.
+[tool.importlinter]
+root_package = "turnix_back"
+
+[[tool.importlinter.contracts]]
+name = "Capas dentro de cada módulo"
+type = "layers"
+containers = ["turnix_back.*"]
+layers = [
+    "(router) | (internal_router) | (cli)",
+    "(dependencies)",
+    "(service)",
+    "(domain) | (_repository)",
+    "(_models)",
+    "(schemas) | (exceptions)",
+]
+
+[[tool.importlinter.contracts]]
+name = "Los routers no acceden a datos"
+type = "forbidden"
+source_modules = ["turnix_back.*.router", "turnix_back.*.internal_router"]
+forbidden_modules = [
+    "turnix_back.*._repository",
+    "turnix_back.*._models",
+    "turnix_back.*.database",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "domain es puro (sin acceso a datos)"
+type = "forbidden"
+source_modules = ["turnix_back.*.domain"]
+forbidden_modules = [
+    "turnix_back.*._repository",
+    "turnix_back.*._models",
+    "turnix_back.*.database",
+]
+
+[[tool.importlinter.contracts]]
+name = "_repository y _models son privados de su módulo"
+type = "private_modules"
+packages_with_private_modules = ["turnix_back"]
+
+[[tool.importlinter.contracts]]
+name = "Primer nivel: entrada -> módulos -> core"
+type = "layers"
+containers = ["turnix_back"]
+exhaustive = true
+layers = [
+    "main : (cli) : openapi_export",
+    "(auth) : users : health",
+    "core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Sin ciclos entre módulos"
+type = "acyclic_siblings"
+ancestors = ["turnix_back"]
