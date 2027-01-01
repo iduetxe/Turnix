@@ -70,6 +70,8 @@ La capa `auth/` queda reservada para Firebase Auth, la sesión, las guardas de r
 | Cobertura mínima del 80 % en líneas, ramas, funciones y sentencias de `src/` | `@vitest/coverage-v8` con `thresholds` a 80; se excluyen `src/api/schema.gen.ts`, `src/main.tsx`, `src/test/**`, `**/*.d.ts` y `**/*.test.*`. `scripts/` no entra en la cobertura. | `pnpm test` (`vitest run --coverage`) |
 | JavaScript inicial ≤ 250 kB gzip (`256000` bytes) | `scripts/check-bundle-size.ts`: lee `dist/.vite/manifest.json` (`build.manifest: true`), recorre desde la entrada `index.html` sus `imports` estáticos (no los `dynamicImports`), comprime cada JS con `zlib.gzipSync` y suma. Si se supera, sale con error y el mensaje «JS inicial: X kB gzip (límite 250 kB)». | `pnpm build` |
 
+> **Nota (posterior a la aceptación):** la fila «Sin `localStorage` ni `sessionStorage`» la enmienda el [ADR 0005](0005-datos-visualizacion-almacenamiento-navegador.md) (cambio de OpenSpec `navigation-layout`, issue #43): se permiten para datos de visualización, solo desde un módulo de `lib/`, y el lint los sigue rechazando en el resto del código. El resto de esta decisión no cambia.
+
 Todos los mensajes de las reglas propias están en español y nombran la alternativa permitida.
 
 Excepciones:

@@ -35,7 +35,7 @@ flowchart LR
 | Entorno `dev` | [`arch/envs/dev/`](../../arch/envs/dev/) | Instancia los módulos `hosting`, `ci-identity`, `registry` y `run-service` (servicio `turnix-dev-back`), concede a `turnix-dev-back-deploy` sus tres roles de recurso e importa Firebase si ya está activo (`imports.tf`); estado remoto en el bucket del bootstrap con prefijo `envs/dev`. |
 | Autenticación y base de datos | [`arch/modules/network/`](../../arch/modules/network/), [`arch/modules/database/`](../../arch/modules/database/), [`arch/modules/identity/`](../../arch/modules/identity/) y [`arch/modules/run-job/`](../../arch/modules/run-job/) | Red privada `turnix-dev-vpc`, Cloud SQL `turnix-dev-db` con autenticación IAM, Firebase Auth sin registro público y job de administración `turnix-dev-back-admin` ([4.4](#44-autenticación-y-base-de-datos-pasos-manuales)). |
 | API (back) | [`back/`](../../back/) | FastAPI con `GET /health` y `GET /api/v1/ping` (contrato en [`docs/contracts/`](../contracts/README.md)); [`back/scripts/deploy-back.sh`](../../back/scripts/deploy-back.sh) construye su imagen y la publica en `turnix-dev-back`. |
-| Aplicación web | [`front/`](../../front/) | SPA React; [`front/scripts/deploy.sh`](../../front/scripts/deploy.sh) la compila (con la URL del back en `VITE_API_BASE_URL`) y la publica con la Firebase CLI usando [`front/firebase.json`](../../front/firebase.json). La página inicial llama a `GET /api/v1/ping` y muestra su estado. |
+| Aplicación web | [`front/`](../../front/) | SPA React; [`front/scripts/deploy.sh`](../../front/scripts/deploy.sh) la compila (con la URL del back en `VITE_API_BASE_URL`) y la publica con la Firebase CLI usando [`front/firebase.json`](../../front/firebase.json). La página de estado (`/estado`, con sesión iniciada) llama a `GET /api/v1/ping` y muestra su estado. |
 | Despliegue continuo | [`.github/workflows/`](../../.github/workflows/) | Comprobaciones del front y del back en cada PR y publicación automática e independiente del front y del back en `dev` en cada push a `main` ([sección 11](#11-despliegue-continuo)). El back también puede publicarse a mano ([4.3](#43-publicar-el-back-en-cloud-run)). |
 
 Nada de esto crea el proyecto GCP, la organización ni la facturación: el proyecto de `dev` ya debe existir con facturación activa.
@@ -398,7 +398,7 @@ El recuento con el estado vacío está en [`arch/envs/dev/README.md`](../../arch
 [`front/scripts/deploy.sh`](../../front/scripts/deploy.sh) recibe `<project_id> <site_id> [app_env]` y:
 
 1. Valida los argumentos, exige en el entorno `VITE_API_BASE_URL` (URL pública del back) y la configuración web de Firebase Auth (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN` y `VITE_FIREBASE_PROJECT_ID`, [4.5](#45-app-web-de-firebase-para-el-inicio-de-sesión-del-front)) y comprueba que `firebase` y `pnpm` están instalados.
-2. Ejecuta `pnpm build` con `VITE_APP_ENV=<app_env>` (por defecto `dev`), `VITE_API_BASE_URL` y las tres `VITE_FIREBASE_*`. Todas son configuración **pública** que se incrusta en el bundle (la página muestra el entorno y el estado del API, y el inicio de sesión usa Firebase Auth); nunca se ponen secretos en variables `VITE_*`. Si el build falla, no publica nada.
+2. Ejecuta `pnpm build` con `VITE_APP_ENV=<app_env>` (por defecto `dev`), `VITE_API_BASE_URL` y las tres `VITE_FIREBASE_*`. Todas son configuración **pública** que se incrusta en el bundle (la página de estado, `/estado`, muestra el entorno y el estado del API, y el inicio de sesión usa Firebase Auth); nunca se ponen secretos en variables `VITE_*`. Si el build falla, no publica nada.
 3. Asocia el *target* `web` de [`front/firebase.json`](../../front/firebase.json) al site: `firebase target:apply hosting web <site_id> --project <project_id>`. Esto genera `front/.firebaserc`, que está ignorado por git y no se versiona.
 4. Publica `front/dist` con `firebase deploy --only hosting:web --project <project_id> --non-interactive`.
 
@@ -418,7 +418,7 @@ export VITE_API_BASE_URL VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FI
 (cd ../front && bash scripts/deploy.sh "$PROJECT_ID" "$SITE_ID")
 ```
 
-El subshell `( cd ../front && ... )` ejecuta el script desde `front/` y vuelve a `arch/` al terminar. Conviene publicar antes el back ([4.3](#43-publicar-el-back-en-cloud-run)): con la imagen `hello` la página no podrá mostrar `pong`.
+El subshell `( cd ../front && ... )` ejecuta el script desde `front/` y vuelve a `arch/` al terminar. Conviene publicar antes el back ([4.3](#43-publicar-el-back-en-cloud-run)): con la imagen `hello` la página de estado (`/estado`) no podrá mostrar `pong`.
 
 Errores del script, sin llegar a publicar nada:
 
@@ -456,15 +456,17 @@ curl -s "https://${SITE_ID}.web.app" | grep -o '<title>[^<]*'
 curl -s -o /dev/null -w '%{http_code}\n' "https://${SITE_ID}.web.app/cualquier/ruta"
 ```
 
-La primera debe mostrar un `<title>` con `Turnix`; la segunda, `200`. Si el rewrite de `front/firebase.json` no estuviera aplicado, la ruta profunda daría `404` al recargar. Comprueba la URL del site de Turnix (`turnix-dev-web` o el `site_id` configurado), no la del site por defecto `<project_id>.web.app`. En el navegador, sin sesión cualquier ruta lleva a la pantalla de inicio de sesión; tras entrar ([Inicio de sesión](#inicio-de-sesión)), la página muestra `Turnix`, el entorno `dev` y «API: pong (versión …)», y la consola de las herramientas de desarrollo **no** muestra errores de CORS. Si aparece «No se pudo conectar con el API», revisa que el back esté publicado, que `VITE_API_BASE_URL` del build sea `back_url` y que `CORS_ALLOWED_ORIGINS` del servicio incluya el site. Tras el primer despliegue la URL puede tardar unos minutos en servir el contenido.
+La primera debe mostrar un `<title>` con `Turnix`; la segunda, `200`. Si el rewrite de `front/firebase.json` no estuviera aplicado, la ruta profunda daría `404` al recargar. Comprueba la URL del site de Turnix (`turnix-dev-web` o el `site_id` configurado), no la del site por defecto `<project_id>.web.app`. En el navegador, sin sesión cualquier ruta lleva a la pantalla de inicio de sesión. Para comprobar el front contra el back, entra ([Inicio de sesión](#inicio-de-sesión)) y abre `https://<site_id>.web.app/estado`: la página de estado muestra `Turnix`, el entorno `dev` y «API: pong (versión …)», y la consola de las herramientas de desarrollo **no** muestra errores de CORS. La página inicial (`/`) lleva a la aplicación y ya no muestra el estado del API. Si en `/estado` aparece «No se pudo conectar con el API», revisa que el back esté publicado, que `VITE_API_BASE_URL` del build sea `back_url` y que `CORS_ALLOWED_ORIGINS` del servicio incluya el site. Tras el primer despliegue la URL puede tardar unos minutos en servir el contenido.
 
 ### Inicio de sesión
 
 Tras publicar el front con la configuración de Firebase (a mano, [sección 5](#5-publicar-el-front), o con `deploy-front.yml`, [11.5](#115-primer-despliegue)), comprueba el login en el navegador con un superadministrador ya creado con la [guía del primer superadministrador](first-superadmin.md) (con su contraseña fijada, [§3](first-superadmin.md#3-fijar-la-contraseña)):
 
 1. Abre `https://<site_id>.web.app/` sin sesión: se muestra la pantalla de inicio de sesión («Accede a Turnix», con el botón «Iniciar sesión» y el enlace «¿Has olvidado tu contraseña?»), sin ningún enlace de registro.
-2. Entra con su email y su contraseña: se llega a la portada y la cabecera muestra «Hola, <nombre>» con el nombre guardado en el back (`GET /api/v1/me`, [verificación de la guía](first-superadmin.md#4-verificación)) y el botón «Cerrar sesión» (en móvil, solo su icono).
-3. Recarga la página: la sesión se conserva. Pulsa «Cerrar sesión»: vuelve al inicio de sesión y `/` deja de ser accesible.
+2. Entra con su email y su contraseña: se llega a los Cuadrantes del «Servicio de ejemplo» (`/00000000-0000-4000-8000-000000000001/cuadrantes`), con el menú lateral (Cuadrantes, Plantilla, Equidad y Servicio) y el marcador «En progreso». El servicio es provisional: el back todavía no expone los servicios del usuario ([arquitectura §8.2](../architecture.md#82-navegación-y-layout)).
+3. A la derecha de la barra superior, el bloque de usuario muestra «Servicio de ejemplo» y, debajo, el nombre guardado en el back (`GET /api/v1/me`, [verificación de la guía](first-superadmin.md#4-verificación)); en móvil, solo un círculo con sus iniciales. Al pulsarlo se abre un menú con el Servicio, el nombre y «Cerrar sesión».
+4. Recarga la página: la sesión se conserva. Abre el menú del bloque de usuario y pulsa «Cerrar sesión»: vuelve al inicio de sesión y `/` deja de ser accesible.
+5. Con la sesión iniciada, abre `https://<site_id>.web.app/estado`: muestra el entorno `dev` y «API: pong (versión …)» ([comprobación](#6-comprobación)).
 
 Si en lugar de la aplicación aparece «La aplicación no está configurada», el build se hizo sin alguna `VITE_FIREBASE_*` (revisa [4.5](#45-app-web-de-firebase-para-el-inicio-de-sesión-del-front) y [11.3](#113-entorno-dev-de-github-y-sus-variables)). Si el login funciona pero se ve «Acceso no autorizado», la cuenta existe en Firebase pero no en la base de datos del back o está desactivada (`403` de `/api/v1/me`): repite el alta de la guía del primer superadministrador en el entorno correcto. Si tras entrar se avisa de que no se han podido cargar sus datos, el back no responde a `/api/v1/me` (revisa la comprobación del back de arriba y que `CORS_ALLOWED_ORIGINS` incluya el site).
 

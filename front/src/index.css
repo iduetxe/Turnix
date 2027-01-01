@@ -36,6 +36,17 @@
   --color-control-border: #64748b;
   /* Texto de ayuda (slate-600). */
   --color-muted-ink: #475569;
+  /* Entrada del panel móvil del menú (se desactiva con prefers-reduced-motion). */
+  --animate-slide-in-left: slide-in-left 200ms ease-out;
+}
+
+@keyframes slide-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
 }
 
 @layer base {

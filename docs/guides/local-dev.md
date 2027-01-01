@@ -2,7 +2,7 @@
 
 Esta guía explica cómo levantar Turnix completo en tu máquina con un solo comando, [`arch/scripts/dev-local.sh`](../../arch/scripts/dev-local.sh), para desarrollar y para la prueba manual del inicio de sesión. No toca ningún recurso real: la base de datos es un contenedor de Docker y la autenticación usa el emulador de Firebase Auth con el proyecto de demostración `demo-turnix`, que no necesita credenciales.
 
-Decisión de diseño: D12 del cambio de OpenSpec [`front-auth`](../../openspec/changes/front-auth/design.md). Resumen para `arch/` en el [§11 de `arch/README.md`](../../arch/README.md#11-arrancar-turnix-en-local).
+Decisión de diseño: D12 del cambio de OpenSpec [`front-auth`](../../openspec/changes/archive/2026-12-31-front-auth/design.md). Resumen para `arch/` en el [§11 de `arch/README.md`](../../arch/README.md#11-arrancar-turnix-en-local).
 
 ## 1. Qué levanta
 
@@ -51,7 +51,7 @@ Todas son opcionales:
 | `TURNIX_LOCAL_DB_PORT` | `5434` | Puerto local de Postgres. |
 | `TURNIX_LOCAL_DB_CONTAINER` | `turnix-local-db` | Nombre del contenedor; el volumen es `<contenedor>-data`. |
 | `TURNIX_LOCAL_ADMIN_EMAIL` | `admin@example.com` | Email del superadministrador local (se pasa a minúsculas). |
-| `TURNIX_LOCAL_ADMIN_NAME` | `Administrador` | Nombre del superadministrador (el que saluda la cabecera). |
+| `TURNIX_LOCAL_ADMIN_NAME` | `Administrador` | Nombre del superadministrador (el que muestra el bloque de usuario de la barra superior). |
 | `TURNIX_LOCAL_ADMIN_PASSWORD` | — | Si se define, se fija como contraseña del superadministrador en el emulador **en cada arranque**. Nunca se imprime. |
 | `TURNIX_LOCAL_TIMEOUT` | `120` | Segundos de espera por cada pieza antes de darla por fallida. |
 | `TURNIX_LOCAL_POLL_INTERVAL` | `1` | Segundos entre comprobaciones. |
@@ -88,15 +88,19 @@ Ninguna contraseña está versionada. Para fijarla, elige una de estas opciones:
 
 La contraseña se guarda en las cuentas del emulador (`emulator-data/`), así que sigue valiendo en los siguientes arranques hasta que hagas `--reset`.
 
-Después, abre `http://localhost:5173`, inicia sesión con `admin@example.com` y la contraseña elegida, y comprueba que la cabecera muestra «Hola, Administrador».
+Después, abre `http://localhost:5173` e inicia sesión con `admin@example.com` y la contraseña elegida. Comprueba que:
+
+- Llegas a los Cuadrantes del «Servicio de ejemplo» (`/00000000-0000-4000-8000-000000000001/cuadrantes`), con el menú lateral a la izquierda y el marcador «En progreso». El servicio es provisional: el back todavía no expone los servicios del usuario ([arquitectura §8.2](../architecture.md#82-navegación-y-layout)).
+- A la derecha de la barra superior, el bloque de usuario muestra «Servicio de ejemplo» y, debajo, «Administrador». Al pulsarlo se abre un menú con «Cerrar sesión».
+- `http://localhost:5173/estado` muestra el entorno (`local` por defecto) y «API: pong (versión …)».
 
 ## 5. Probar «Acceso no autorizado»
 
 Una cuenta que existe en Firebase pero no en la tabla `users` del back recibe `403` en `GET /api/v1/me`, y el front muestra «Acceso no autorizado». Para probarlo:
 
 1. Abre la interfaz del emulador en `http://127.0.0.1:4000`, pestaña *Authentication*, y añade un usuario con un email ficticio (p. ej. `sin-acceso@example.com`) y una contraseña cualquiera. Créalo **solo** en el emulador, no en la BD.
-2. En `http://localhost:5173`, cierra la sesión si la tienes iniciada e inicia sesión con esa cuenta.
-3. Debe aparecer «Acceso no autorizado» con el botón «Cerrar sesión».
+2. En `http://localhost:5173`, cierra la sesión si la tienes iniciada (menú del bloque de usuario de la barra superior → «Cerrar sesión») e inicia sesión con esa cuenta.
+3. Debe aparecer «Acceso no autorizado» con el botón «Cerrar sesión», sin menú lateral ni barra superior.
 
 Las cuentas que crees en el emulador se conservan entre arranques; `--reset` las borra.
 
@@ -142,9 +146,14 @@ Antes de arrancar borra las cuentas del emulador (`emulator-data/`), el contened
 Con todo en marcha y el front en `http://localhost:5173`:
 
 - [ ] **Rutas protegidas:** sin sesión, abrir una ruta protegida (p. ej. `/catalogo-ui`) lleva a `/login`; tras iniciar sesión se vuelve a la ruta pedida.
-- [ ] **Saludo:** con `admin@example.com`, la cabecera muestra «Hola, Administrador».
+- [ ] **Inicio:** con `admin@example.com`, `/` lleva a los Cuadrantes del «Servicio de ejemplo» (`/00000000-0000-4000-8000-000000000001/cuadrantes`), con el menú lateral y el marcador «En progreso».
+- [ ] **Bloque de usuario:** a la derecha de la barra superior se ve «Servicio de ejemplo» y, debajo, «Administrador»; su menú muestra ambos y «Cerrar sesión», y no ofrece «Cambiar de servicio» (solo hay un servicio).
 - [ ] **Recarga:** al recargar la página, la sesión se mantiene.
-- [ ] **Cerrar sesión:** «Cerrar sesión» lleva a `/login` y las rutas protegidas vuelven a pedir sesión.
-- [ ] **403:** una cuenta creada solo en el emulador (§5) ve «Acceso no autorizado» y puede cerrar sesión.
+- [ ] **Cerrar sesión:** «Cerrar sesión», en el menú del bloque de usuario, lleva a `/login` y las rutas protegidas vuelven a pedir sesión.
+- [ ] **403:** una cuenta creada solo en el emulador (§5) ve «Acceso no autorizado», sin menú lateral, y puede cerrar sesión.
 - [ ] **Credenciales incorrectas:** una contraseña errónea muestra «El email o la contraseña no son correctos».
-- [ ] **Responsive:** revisión visual del inicio de sesión, la cabecera y «Acceso no autorizado» a 375 px y a 1280 px de ancho.
+- [ ] **Menú lateral:** aparece desplegado la primera vez; tras plegarlo y recargar sigue plegado, y tras desplegarlo y recargar, desplegado.
+- [ ] **Pestañas y fichas:** cada pestaña tiene su URL (p. ej. `/<uuid>/servicio/guardias`), y atrás y recargar la mantienen; `/<uuid>/plantilla/7/contrato` muestra «← Plantilla», el título «Trabajador» y las pestañas del trabajador.
+- [ ] **Servicio ajeno:** `/11111111-1111-4111-8111-111111111111/cuadrantes` muestra «Página no encontrada», sin menú lateral.
+- [ ] **Estado del API:** `/estado` muestra el entorno y «API: pong (versión …)», sin menú lateral.
+- [ ] **Responsive:** revisión visual del inicio de sesión, el layout (menú lateral, barra superior y pestañas) y «Acceso no autorizado» a 375 px y a 1280 px de ancho. A 375 px no hay menú fijo: «Abrir menú» abre el panel, que se cierra al navegar, y el bloque de usuario muestra solo las iniciales.

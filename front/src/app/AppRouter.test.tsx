@@ -15,7 +15,7 @@ describe('AppRouter', () => {
     vi.unstubAllEnvs();
   });
 
-  it('muestra la portada en / con el router del navegador', () => {
+  it('lleva de / a los Cuadrantes del servicio de ejemplo con el router del navegador', async () => {
     vi.stubEnv('VITE_FIREBASE_AUTH_EMULATOR_URL', 'http://127.0.0.1:9099');
     window.history.pushState({}, '', '/');
 
@@ -25,6 +25,7 @@ describe('AppRouter', () => {
       </AppProviders>,
     );
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Turnix' })).toBeInTheDocument();
+    expect(await screen.findByText('En progreso')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/00000000-0000-4000-8000-000000000001/cuadrantes');
   });
 });

@@ -57,6 +57,8 @@ const FILES = {
   'src/lib/dates.ts': [
     'export const today = new Date();',
     'export const now = Date.now();',
+    "export const zone = localStorage.getItem('zona');",
+    "export const tabZone = sessionStorage.getItem('zona');",
     '',
   ].join('\n'),
   // (g) export default
@@ -73,6 +75,37 @@ const FILES = {
   // (i) openapi-fetch fuera y dentro de api/
   'src/features/home/client.ts': "export { default as createClient } from 'openapi-fetch';\n",
   'src/api/client.ts': "export { default as createClient } from 'openapi-fetch';\n",
+  // (j) almacenamiento del navegador: solo en el módulo de datos de visualización de lib/ y su test
+  'src/lib/displayStorage.ts': [
+    'export function read(): string | null {',
+    "  return localStorage.getItem('turnix.displayPreferences');",
+    '}',
+    '',
+    'export function write(value: string): void {',
+    "  localStorage.setItem('turnix.displayPreferences', value);",
+    '}',
+    '',
+    'export function readTab(): string | null {',
+    "  return sessionStorage.getItem('turnix.displayPreferences');",
+    '}',
+    '',
+    'export const persistent = window.localStorage;',
+    'export const perTab = window.sessionStorage;',
+    '',
+  ].join('\n'),
+  'src/lib/displayStorage.test.ts': [
+    'export function reset(): void {',
+    '  localStorage.clear();',
+    '}',
+    '',
+  ].join('\n'),
+  'src/app/Sidebar.tsx': [
+    'export function rememberMenu(): string | null {',
+    "  sessionStorage.setItem('menu', 'plegado');",
+    "  return localStorage.getItem('menu');",
+    '}',
+    '',
+  ].join('\n'),
 };
 
 /** Comprueba que el mensaje está en español y nombra la alternativa. */
@@ -98,6 +131,36 @@ describe('construcciones prohibidas (reglas nativas de ESLint)', () => {
       'Firebase',
     );
   });
+
+  it('no reporta localStorage ni sessionStorage en lib/displayStorage.ts ni en su test', () => {
+    for (const file of ['src/lib/displayStorage.ts', 'src/lib/displayStorage.test.ts']) {
+      expect(results[file]).toBeDefined();
+      expect(ruleIds(results, file)).not.toContain('no-restricted-globals');
+    }
+  });
+
+  it('reporta window.localStorage y window.sessionStorage también en lib/displayStorage.ts', () => {
+    const messages = messagesFor(results, 'src/lib/displayStorage.ts', 'no-restricted-properties');
+
+    expect(messages).toHaveLength(2);
+    expectSpanishWithAlternative(messages, 'lib/displayStorage');
+  });
+
+  it.each([
+    { file: 'src/lib/dates.ts', rule: 'no-restricted-globals', count: 2 },
+    { file: 'src/app/Sidebar.tsx', rule: 'no-restricted-globals', count: 2 },
+    { file: 'src/features/home/storage.ts', rule: 'no-restricted-globals', count: 1 },
+    { file: 'src/features/home/storage.ts', rule: 'no-restricted-properties', count: 1 },
+  ])(
+    'reporta el almacenamiento del navegador en $file ($rule) y nombra Firebase y lib/displayStorage',
+    ({ file, rule, count }) => {
+      const messages = messagesFor(results, file, rule);
+
+      expect(messages).toHaveLength(count);
+      expectSpanishWithAlternative(messages, 'Firebase');
+      expectSpanishWithAlternative(messages, 'lib/displayStorage');
+    },
+  );
 
   it('reporta console.log en components/', () => {
     expectSpanishWithAlternative(

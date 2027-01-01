@@ -17,9 +17,65 @@
   "form": {
     "required": "obligatorio"
   },
+  "inProgress": {
+    "title": "En progreso",
+    "description": "Estamos construyendo esta pantalla."
+  },
   "layout": {
     "logoAlt": "Turnix",
-    "greeting": "Hola, {{name}}",
+    "signOut": "Cerrar sesión",
+    "collapseMenu": "Plegar menú",
+    "expandMenu": "Desplegar menú",
+    "openMenu": "Abrir menú",
+    "closeMenu": "Cerrar menú",
+    "mobileMenuTitle": "Menú principal",
+    "switchService": "Cambiar de servicio"
+  },
+  "navigation": {
+    "primaryLabel": "Principal",
+    "tabsLabel": "Pestañas de {{title}}",
+    "back": "Volver a {{area}}",
+    "areas": {
+      "rosters": "Cuadrantes",
+      "staff": "Plantilla",
+      "equity": "Equidad",
+      "service": "Servicio"
+    },
+    "records": {
+      "worker": "Trabajador",
+      "period": "Periodo"
+    },
+    "tabs": {
+      "equity": {
+        "annual": "Acumulado anual",
+        "period": "Periodo actual"
+      },
+      "service": {
+        "profiles": "Perfiles",
+        "mornings": "Mañanas",
+        "onCallShifts": "Guardias",
+        "calendar": "Calendario"
+      },
+      "worker": {
+        "profiles": "Datos y perfiles",
+        "contract": "Contrato y cuotas",
+        "fixedActivities": "Actividades fijas",
+        "equity": "Equidad"
+      },
+      "period": {
+        "requests": "Peticiones",
+        "roster": "Cuadrante"
+      }
+    }
+  },
+  "services": {
+    "choose": {
+      "title": "Elige un servicio",
+      "empty": "Todavía no tienes acceso a ningún servicio. Contacta con tu administrador."
+    },
+    "loading": "Cargando…",
+    "error": "No se han podido cargar tus servicios.",
+    "retry": "Reintentar",
     "signOut": "Cerrar sesión"
   },
   "uiCatalog": {
@@ -78,6 +134,9 @@
       "outline": "Exportar",
       "danger": "Eliminar",
       "disabled": "Publicar"
+    },
+    "inProgress": {
+      "title": "Marcador «En progreso»"
     }
   },
   "auth": {

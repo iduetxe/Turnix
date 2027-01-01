@@ -5,6 +5,7 @@ import { Textarea } from '@/components/Textarea';
 import { ButtonShowcase } from './ButtonShowcase';
 import { ColorPalette } from './ColorPalette';
 import { ControlStates } from './ControlStates';
+import { InProgressShowcase } from './InProgressShowcase';
 
 /** Catálogo de la paleta y los componentes base para revisarlos fuera de producción. */
 export function UiCatalogPage() {
@@ -40,6 +41,7 @@ export function UiCatalogPage() {
         renderControl={(control) => <Textarea {...control} />}
       />
       <ButtonShowcase />
+      <InProgressShowcase />
     </div>
   );
 }
