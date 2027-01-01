@@ -3,7 +3,14 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from turnix_back.core.errors import ValidationError
-from turnix_back.core.types import Email, EmailType, PersonName, PersonNameType
+from turnix_back.core.types import (
+    Email,
+    EmailType,
+    PersonName,
+    PersonNameType,
+    ServiceName,
+    ServiceNameType,
+)
 
 
 class _Person(pydantic.BaseModel):
@@ -52,3 +59,32 @@ def test_types_keep_none_bound_value() -> None:
         EmailType().process_bind_param(None, DIALECT),
         PersonNameType().process_bind_param(None, DIALECT),
     ) == (None, None)
+
+
+class _Service(pydantic.BaseModel):
+    name: ServiceName
+
+
+def test_pydantic_service_name_normalizes() -> None:
+    assert _Service(name="  Pediatría Ficticia  ").name == "Pediatría Ficticia"
+
+
+@pytest.mark.parametrize("value", ["   ", "UCI\u0000Ficticia", "a" * 101])
+def test_pydantic_service_name_rejects_invalid(value: str) -> None:
+    with pytest.raises(pydantic.ValidationError):
+        _Service(name=value)
+
+
+def test_service_name_type_normalizes_bound_value() -> None:
+    bound = ServiceNameType().process_bind_param("  Urgencias Ficticias  ", DIALECT)
+
+    assert bound == "Urgencias Ficticias"
+
+
+def test_service_name_type_rejects_invalid_bound_value() -> None:
+    with pytest.raises(ValidationError):
+        ServiceNameType().process_bind_param("UCI\nFicticia", DIALECT)
+
+
+def test_service_name_type_keeps_none_bound_value() -> None:
+    assert ServiceNameType().process_bind_param(None, DIALECT) is None

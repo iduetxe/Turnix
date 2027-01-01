@@ -3,6 +3,7 @@
 from turnix_back.core.errors import ConflictError, ForbiddenError
 
 USER_ACCESS_DENIED_DETAIL = "Tu usuario no tiene acceso a Turnix."
+SUPER_ADMIN_REQUIRED_DETAIL = "Esta operación está reservada a superadministradores."
 EMAIL_LINKED_TO_OTHER_ACCOUNT_DETAIL = (
     "Ya existe un usuario con ese email vinculado a otra cuenta de Firebase. "
     "No se ha cambiado nada: revisa la incoherencia antes de repetir el alta."
@@ -21,6 +22,13 @@ class UserAccessDeniedError(ForbiddenError):
 
     def __init__(self) -> None:
         super().__init__(USER_ACCESS_DENIED_DETAIL)
+
+
+class SuperAdminRequiredError(ForbiddenError):
+    """Active user without `is_super_admin` calling a `SuperAdmin` operation (403)."""
+
+    def __init__(self) -> None:
+        super().__init__(SUPER_ADMIN_REQUIRED_DETAIL)
 
 
 class SuperAdminIdentityConflictError(ConflictError):

@@ -40,12 +40,13 @@ back/
 │   │   ├── database.py         engine, sesión por petición, session_scope() para CLI, Base declarativa, mixins (id UUID, timestamps)
 │   │   ├── security.py         Protocol TokenVerifier + implementación firebase-admin (verificación local del ID token)
 │   │   ├── firebase.py         Protocol IdentityProvider + implementación Admin SDK (buscar/crear cuenta, enlace de contraseña)
-│   │   ├── errors.py           excepciones base (NotFoundError, UnauthorizedError, ForbiddenError, ConflictError, ValidationError) y handler problem+json
-│   │   ├── normalization.py    reglas de normalización de campos (única definición)
-│   │   ├── types.py            tipos Pydantic (Email, PersonName) y de columna SQLAlchemy (EmailType, PersonNameType) sobre normalization
+│   │   ├── errors.py           excepciones base (NotFoundError, UnauthorizedError, ForbiddenError, ConflictError, ValidationError), handlers problem+json (incluido el 422 con `errors`) y problem_responses
+│   │   ├── normalization.py    reglas de normalización de campos (única definición): email, nombre de persona y nombre de Servicio
+│   │   ├── types.py            tipos Pydantic (Email, PersonName, ServiceName) y de columna SQLAlchemy (EmailType, PersonNameType, ServiceNameType) sobre normalization
 │   │   └── logging.py          logs JSON con request_id
 │   ├── health/               ← router.py, schemas.py (GET /health, GET /api/v1/ping)
-│   ├── users/                ← módulo de plataforma; dependencies.py tiene get_current_user (401/403), que usan todos los módulos
+│   ├── users/                ← módulo de plataforma; dependencies.py tiene get_current_user (401/403), que usan todos los módulos, y get_current_super_admin (403 si no es SuperAdmin)
+│   ├── services/             ← módulo de plataforma: alta y listado de Servicios (tenants) y pertenencias (ServiceMembership, rol admin/worker)
 │   └── <módulo>/             ← módulo tipo (p. ej. users/):
 │       ├── router.py           endpoints HTTP del módulo
 │       ├── service.py          casos de uso y transacción
@@ -91,18 +92,18 @@ router | internal_router | cli  →  dependencies  →  service  →  domain | _
 - Un módulo solo usa de otro su `service.py`, `schemas.py`, `exceptions.py` y `dependencies.py` (p. ej. el router de cualquier módulo reutiliza `users.dependencies.get_current_user`); es una regla general, sin excepciones por módulo. **Nunca** su `_repository` ni sus `_models`: el guion bajo los hace privados y `import-linter` lo impide para todos los módulos, presentes y futuros (contrato `private_modules`).
 - Los modelos de distintos módulos se relacionan por FK y `relationship("Nombre")` en cadena (sin importar el modelo de otro módulo).
 - Sin ciclos entre módulos.
-- **Autenticación:** `get_current_user` (ID token → usuario activo de la BD; 401 sin token o con token inválido, 403 si el uid no existe o está desactivado) vive en `users/dependencies.py` y se aplica por endpoint. El futuro módulo `auth/` (autorización por Servicio, 404/403) importará `users`, **nunca al revés**: si `users` importase `auth` habría un ciclo.
+- **Autenticación:** `get_current_user` (ID token → usuario activo de la BD; 401 sin token o con token inválido, 403 si el uid no existe o está desactivado) vive en `users/dependencies.py` y se aplica por endpoint. Para las operaciones reservadas al Superadministrador, el mismo fichero ofrece `get_current_super_admin` (alias `SuperAdminDep`), construida sobre `get_current_user`: 403 (`SuperAdminRequiredError`) si el usuario no tiene `is_super_admin`. El futuro módulo `auth/` (autorización por Servicio, 404/403) importará `users`, **nunca al revés**: si `users` importase `auth` habría un ciclo.
 - `alembic/env.py` importa los `_models` de cada módulo; queda fuera del paquete `turnix_back` y no rompe la regla. En ejecución los modelos se cargan porque cada `_repository` importa los suyos y `main.py`/`cli.py` importan todos los módulos.
 
 ### Módulos de plataforma y módulos de tenant
 
-- **Plataforma** (sin `service_id`): `users` y, en el futuro, `services`. Sus rutas no llevan tenant (`/api/v1/me`, alta de Servicios).
+- **Plataforma** (sin `service_id`): `users` y `services`. Sus rutas no llevan tenant (`/api/v1/me` y la colección `/api/v1/services`: alta y listado de los Servicios accesibles). Las tablas `services` y `service_memberships` no son datos de un Servicio: son el catálogo de tenants y quién accede a cada uno; el aislamiento del listado lo da el filtro por el `user_id` del usuario autenticado.
 - **Tenant**: todos los demás. Sus tablas tienen `service_id`, cada método de su `_repository` recibe `service_id` obligatorio y sus routers cuelgan de `/api/v1/services/{service_id}/...` ([ADR 0002](../docs/adr/0002-autorizacion-bd-servicio-en-ruta.md)).
 
 ### Normalización de campos
 
-- Las reglas de normalización viven **solo** en `core/normalization.py` (`normalize_email`: minúsculas, sin ningún carácter de espacio y formato validado; `normalize_name`: trim de los extremos, vacío → error). Nadie las reimplementa.
-- Los `schemas` y los argumentos del CLI usan los tipos `Email` y `PersonName` de `core/types.py`; las columnas usan `EmailType` y `PersonNameType`, que normalizan al escribir y al buscar. Los errores de normalización son `ValidationError` de `core/errors.py` (422 en la API, código ≠ 0 en el CLI).
+- Las reglas de normalización viven **solo** en `core/normalization.py` (`normalize_email`: minúsculas, sin ningún carácter de espacio y formato validado; `normalize_name`: trim de los extremos, vacío → error; `normalize_service_name`: trim de los extremos, vacío → error, sin caracteres de control ni de formato invisibles (categorías Unicode `Cc`/`Cf`) y como máximo 100 caracteres). Nadie las reimplementa.
+- Los `schemas` y los argumentos del CLI usan los tipos `Email`, `PersonName` y `ServiceName` de `core/types.py`; las columnas usan `EmailType`, `PersonNameType` y `ServiceNameType`, que normalizan al escribir y al buscar. Los errores de normalización son `ValidationError` de `core/errors.py` (422 en la API, código ≠ 0 en el CLI).
 
 ### Comprobación automática (import-linter)
 
@@ -115,7 +116,7 @@ Los contratos están en `[tool.importlinter]` de `pyproject.toml`:
 5. **Primer nivel** (`layers`, `exhaustive = true`): `main : cli : openapi_export` → módulos → `core`.
 6. **Sin ciclos entre módulos** (`acyclic_siblings`).
 
-**Registrar un módulo nuevo:** al crear `src/turnix_back/<módulo>/`, añádelo a la capa de módulos del contrato «Primer nivel» en `pyproject.toml` (la segunda línea de `layers`, separada por ` : `), p. ej. `"(auth) : users : health : workers"`. Si se olvida, `uv run lint-imports` falla con «The following modules are not listed as layers». Los módulos todavía no creados se listan entre paréntesis (capa opcional); al crearlos se pueden dejar así o quitar los paréntesis. El resto de contratos cubren el módulo nuevo sin tocar nada, porque usan comodines. Ningún contrato se relaja ni se añaden `ignore_imports` para hacer pasar código.
+**Registrar un módulo nuevo:** al crear `src/turnix_back/<módulo>/`, añádelo a la capa de módulos del contrato «Primer nivel» en `pyproject.toml` (la segunda línea de `layers`, separada por ` : `), p. ej. `"(auth) : services : users : health : workers"`. Si se olvida, `uv run lint-imports` falla con «The following modules are not listed as layers». Los módulos todavía no creados se listan entre paréntesis (capa opcional); al crearlos se pueden dejar así o quitar los paréntesis. El resto de contratos cubren el módulo nuevo sin tocar nada, porque usan comodines. Ningún contrato se relaja ni se añaden `ignore_imports` para hacer pasar código.
 
 ## Convenciones
 
@@ -124,6 +125,7 @@ Los contratos están en `[tool.importlinter]` de `pyproject.toml`:
 - Tipado completo; nada de `Any` salvo frontera justificada.
 - Fechas: `date` para días de cuadrante; `datetime` siempre con zona horaria (UTC en BD, `Europe/Madrid` para presentación y cálculo de días).
 - Endpoints en plural y kebab-case (`/planning-periods/{id}/solver-runs`); errores con formato `application/problem+json`.
+- Todo `422` sale como `application/problem+json` con `title` «Datos no válidos» y una lista `errors` de `{field, message}` en español (vacía si el error no es de un dato concreto). Los errores de validación de entrada los traduce el handler central de `core/errors.py` (`field`: ruta con puntos, sin prefijo para el cuerpo, con `query.`/`path.`/`header.` para parámetros y `body` para el cuerpo completo o un JSON no válido); un `ValidationError` de `core` sale con su mensaje en `detail` y `errors: []`. Cada endpoint con cuerpo o parámetros declara su `422` con `problem_responses(..., ValidationError)`, para que el contrato no muestre el `422` por defecto de FastAPI.
 - Configuración solo por variables de entorno; secretos inyectados por Secret Manager.
 - Logs estructurados en JSON (compatibles con Cloud Logging), con `service_id` y `request_id`; nunca datos personales sensibles ni tokens.
 
@@ -243,7 +245,7 @@ Los tests de integración se marcan con `@pytest.mark.integration`, de modo que 
 
 ## Guardrails
 
-- No modificar `docs/contracts/`: si el contrato no encaja, para y repórtalo.
+- No modificar `docs/contracts/`: si el contrato no encaja, para y repórtalo. Única escritura permitida fuera de `back/`: regenerar `docs/contracts/openapi.yaml` con `uv run python -m turnix_back.openapi_export` cuando un cambio del back modifica el OpenAPI generado; ese fichero no se commitea desde el back (lo commitea la tarea de `docs` del cambio).
 - No conectar con bases de datos ni proyectos GCP reales desde tests o desarrollo: los tests de integración usan **solo** el contenedor `db-test` local.
 - No sustituir PostgreSQL por SQLite ni por mocks en los tests de integración.
 - No guardar contraseñas ni gestionar credenciales propias: la identidad es de Firebase.
