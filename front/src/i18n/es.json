@@ -18,7 +18,9 @@
     "required": "obligatorio"
   },
   "layout": {
-    "logoAlt": "Turnix"
+    "logoAlt": "Turnix",
+    "greeting": "Hola, {{name}}",
+    "signOut": "Cerrar sesión"
   },
   "uiCatalog": {
     "title": "Catálogo de componentes",
@@ -76,6 +78,57 @@
       "outline": "Exportar",
       "danger": "Eliminar",
       "disabled": "Publicar"
+    }
+  },
+  "auth": {
+    "loading": "Cargando…",
+    "notConfigured": {
+      "title": "La aplicación no está configurada",
+      "description": "Falta la configuración de acceso. Avisa a la persona que administra Turnix."
+    },
+    "login": {
+      "title": "Accede a Turnix",
+      "email": "Email",
+      "password": "Contraseña",
+      "submit": "Iniciar sesión",
+      "submitting": "Entrando…",
+      "forgotPassword": "¿Has olvidado tu contraseña?",
+      "expired": "Tu sesión ha caducado. Vuelve a iniciar sesión.",
+      "errors": {
+        "emailRequired": "Escribe tu email",
+        "emailInvalid": "Escribe un email válido, por ejemplo nombre@ejemplo.com",
+        "passwordRequired": "Escribe tu contraseña",
+        "invalidCredentials": "El email o la contraseña no son correctos",
+        "tooManyRequests": "Has hecho demasiados intentos. Espera unos minutos antes de volver a intentarlo.",
+        "network": "No se ha podido conectar. Revisa tu conexión y vuelve a intentarlo.",
+        "userDisabled": "Tu cuenta está desactivada. Contacta con tu administrador.",
+        "unknown": "No se ha podido iniciar sesión. Vuelve a intentarlo."
+      }
+    },
+    "forgotPassword": {
+      "title": "¿Has olvidado tu contraseña?",
+      "intro": "Escribe tu email y te enviaremos un enlace para elegir una contraseña nueva.",
+      "email": "Email",
+      "submit": "Enviar enlace",
+      "submitting": "Enviando…",
+      "confirmation": "Si existe una cuenta con ese email, recibirás un enlace para elegir una contraseña nueva",
+      "backToLogin": "Volver al inicio de sesión",
+      "errors": {
+        "emailRequired": "Escribe tu email",
+        "emailInvalid": "Escribe un email válido, por ejemplo nombre@ejemplo.com",
+        "network": "No se ha podido conectar. Revisa tu conexión y vuelve a intentarlo.",
+        "tooManyRequests": "Has hecho demasiadas solicitudes. Espera unos minutos antes de volver a intentarlo.",
+        "unknown": "No se ha podido enviar el enlace. Vuelve a intentarlo."
+      }
+    },
+    "accessDenied": {
+      "title": "Acceso no autorizado",
+      "description": "Tu cuenta no tiene acceso a Turnix. Si crees que es un error, contacta con tu administrador.",
+      "signOut": "Cerrar sesión"
+    },
+    "me": {
+      "error": "No se han podido cargar tus datos.",
+      "retry": "Reintentar"
     }
   }
 }

@@ -406,6 +406,7 @@ terraform -chdir=envs/dev validate
 terraform -chdir=envs/dev test
 bash envs/dev/tests/import_test.sh               # el plan importa Firebase en lugar de crearlo y configura ci_identity, el back, la red, la BD, Identity Platform y el job
 bash scripts/tests/create_release_test.sh        # create-release.sh con remoto bare local y gh/uv falsos
+bash scripts/tests/dev_local_test.sh             # dev-local.sh con docker, uv, pnpm, firebase, curl y ss falsos
 
 # --config con ruta absoluta: sin él, tflint --recursive no carga el ruleset google en los subdirectorios
 tflint --init && tflint --recursive --config "$(pwd)/.tflint.hcl"
@@ -473,7 +474,17 @@ bash scripts/tests/create_release_test.sh
 shellcheck scripts/create-release.sh scripts/tests/create_release_test.sh
 ```
 
-## 11. Más información
+## 11. Arrancar Turnix en local
+
+**Qué hace:** [`scripts/dev-local.sh`](scripts/dev-local.sh) levanta todo Turnix en tu máquina con un solo comando y sin tocar ningún recurso real: Postgres 17 en Docker (`turnix-local-db`, puerto 5434, volumen `turnix-local-db-data`), las migraciones, el emulador de Firebase Auth (proyecto `demo-turnix`, 9099, interfaz en 4000), el superadministrador local `admin@example.com` (solo si falta), el back (8000) y el front (`http://localhost:5173`). Ctrl+C lo para todo y el emulador guarda sus cuentas para el siguiente arranque. Necesita `docker`, `uv`, `pnpm`, `firebase` y `curl`. Registros y datos en `${XDG_STATE_HOME:-$HOME/.local/state}/turnix-local`. Uso, variables y resolución de problemas: [`docs/guides/local-dev.md`](../docs/guides/local-dev.md).
+
+```bash
+bash scripts/dev-local.sh            # arranca (o reutiliza) todo
+bash scripts/dev-local.sh --reset    # borra datos del emulador y la BD y arranca de cero
+bash scripts/dev-local.sh --help
+```
+
+## 12. Más información
 
 - [`docs/guides/deploy-dev.md`](../docs/guides/deploy-dev.md): guía de referencia completa (permisos, recuperación del estado del bootstrap, despliegue continuo…).
 - [`bootstrap/README.md`](bootstrap/README.md), [`modules/hosting/README.md`](modules/hosting/README.md), [`modules/ci-identity/README.md`](modules/ci-identity/README.md), [`modules/registry/README.md`](modules/registry/README.md), [`modules/run-service/README.md`](modules/run-service/README.md), [`modules/run-job/README.md`](modules/run-job/README.md), [`modules/network/README.md`](modules/network/README.md), [`modules/database/README.md`](modules/database/README.md), [`modules/identity/README.md`](modules/identity/README.md), [`envs/dev/README.md`](envs/dev/README.md): detalle de cada pieza de infraestructura.

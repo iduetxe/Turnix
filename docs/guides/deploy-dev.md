@@ -1,6 +1,6 @@
 # Guía de despliegue del entorno `dev`
 
-Procedimiento completo para desplegar el entorno `dev` de Turnix en Google Cloud con Firebase Hosting y publicar en él la aplicación web (`front/`) (cambio de OpenSpec `gcp-static-deploy`, specs `web-hosting` y `web-app-shell`, issue #1), y la configuración del despliegue continuo con GitHub Actions (cambio `front-deploy-pipeline`, spec `continuous-delivery`, issue #5; ver [sección 11](#11-despliegue-continuo)), y el back (`back/`, FastAPI) en Cloud Run con su imagen en Artifact Registry (cambio `back-skeleton`, specs `api-service`, `api-contract`, `api-deployment` y `web-api-status`, issue #6; ver [4.3](#43-publicar-el-back-en-cloud-run)), con su despliegue continuo desde `main` (cambio `back-deploy-pipeline`, specs `continuous-delivery` y `api-deployment`, issue #16; ver [sección 11](#11-despliegue-continuo)), y Firebase Auth, la red privada y Cloud SQL (cambio `auth-database-infra`, specs `identity-platform`, `database-infrastructure`, `api-deployment` e `infrastructure-bootstrap`, issue #26; ver [4.4](#44-autenticación-y-base-de-datos-pasos-manuales)).
+Procedimiento completo para desplegar el entorno `dev` de Turnix en Google Cloud con Firebase Hosting y publicar en él la aplicación web (`front/`) (cambio de OpenSpec `gcp-static-deploy`, specs `web-hosting` y `web-app-shell`, issue #1), y la configuración del despliegue continuo con GitHub Actions (cambio `front-deploy-pipeline`, spec `continuous-delivery`, issue #5; ver [sección 11](#11-despliegue-continuo)), y el back (`back/`, FastAPI) en Cloud Run con su imagen en Artifact Registry (cambio `back-skeleton`, specs `api-service`, `api-contract`, `api-deployment` y `web-api-status`, issue #6; ver [4.3](#43-publicar-el-back-en-cloud-run)), con su despliegue continuo desde `main` (cambio `back-deploy-pipeline`, specs `continuous-delivery` y `api-deployment`, issue #16; ver [sección 11](#11-despliegue-continuo)), y Firebase Auth, la red privada y Cloud SQL (cambio `auth-database-infra`, specs `identity-platform`, `database-infrastructure`, `api-deployment` e `infrastructure-bootstrap`, issue #26; ver [4.4](#44-autenticación-y-base-de-datos-pasos-manuales)), y el inicio de sesión del front con Firebase Auth y la app web de Firebase que lo configura (cambio `front-auth`, specs `web-auth`, `identity-platform`, `continuous-delivery` y `web-hosting`, issue #28; ver [4.5](#45-app-web-de-firebase-para-el-inicio-de-sesión-del-front)).
 
 > **Esta guía la ejecuta una persona.** `terraform apply`, `terraform destroy`, `terraform import`, `firebase deploy`, la publicación del back (`docker push`, `gcloud run services update` / `update-traffic`) y los cambios de configuración de GitHub (entornos, variables, protección de ramas, activar o desactivar workflows) modifican recursos reales: solo se ejecutan con aprobación explícita del humano responsable. Los agentes de IA solo pueden ejecutar `validate`, `test` y `plan` (ver [`AGENTS.md`](../../AGENTS.md), sección 5, *Infraestructura*).
 
@@ -16,9 +16,9 @@ flowchart LR
     B -->|bucket turnix-dev-tfstate| C[arch/envs/dev<br/>init / plan / apply]
     C -->|registry + servicio turnix-dev-back| K[back/scripts/deploy-back.sh<br/>docker build + push<br/>+ gcloud run services update]
     K -->|back_url → VITE_API_BASE_URL| D
-    C -->|salida site_id| D[front/scripts/deploy.sh<br/>pnpm build + firebase deploy]
-    D --> E[Comprobación<br/>back, front y CORS]
-    C -->|salidas de ci-identity, region + back_url| F[Entorno dev de GitHub<br/>7 variables]
+    C -->|site_id + configuración web de Firebase| D[front/scripts/deploy.sh<br/>pnpm build + firebase deploy]
+    D --> E[Comprobación<br/>back, front, CORS e inicio de sesión]
+    C -->|salidas de ci-identity, region, back_url<br/>y configuración web de Firebase| F[Entorno dev de GitHub<br/>9 variables]
     F --> G[deploy-front.yml<br/>push a main]
     G --> D
     F --> H[deploy-back.yml<br/>push a main]
@@ -28,7 +28,7 @@ flowchart LR
 | Pieza | Ruta | Qué hace |
 |---|---|---|
 | Bootstrap | [`arch/bootstrap/`](../../arch/bootstrap/) | Habilita las APIs base y crea el bucket `turnix-dev-tfstate` del estado remoto. Estado **local**. |
-| Módulo de hosting | [`arch/modules/hosting/`](../../arch/modules/hosting/) | Activa Firebase sobre el proyecto existente y crea el site de Firebase Hosting. |
+| Módulo de hosting | [`arch/modules/hosting/`](../../arch/modules/hosting/) | Activa Firebase sobre el proyecto existente, crea el site de Firebase Hosting y registra la app web de Firebase del front, de la que salen la API key web y el `authDomain` del inicio de sesión ([4.5](#45-app-web-de-firebase-para-el-inicio-de-sesión-del-front)). |
 | Módulo de identidad de CI | [`arch/modules/ci-identity/`](../../arch/modules/ci-identity/) | Identidad de despliegue sin claves para GitHub Actions (Workload Identity Federation): pool, proveedor restringido al repositorio y a `main`, y una service account de despliegue por componente (`turnix-dev-front-deploy` y `turnix-dev-back-deploy`). |
 | Módulo de registro | [`arch/modules/registry/`](../../arch/modules/registry/) | Repositorio Docker de Artifact Registry `turnix-<env>-images`. |
 | Módulo de servicio Cloud Run | [`arch/modules/run-service/`](../../arch/modules/run-service/) | Service account propia y servicio Cloud Run genérico (privado por defecto; `public = true` solo para el back). |
@@ -189,7 +189,7 @@ Variables (`arch/envs/dev/variables.tf`):
 | `site_id` | no | `turnix-dev-web` | Solo minúsculas, dígitos y guiones (`^[a-z0-9-]+$`, validado en el módulo). **Es global en Firebase**: si `turnix-dev-web` ya está ocupado por otro proyecto, el `apply` falla; cambia el valor en `terraform.tfvars` (p. ej. `turnix-dev-web-2`) y repite `plan`/`apply`. |
 | `github_repository_id` | sí | — | Id **numérico** del repositorio de GitHub autorizado a desplegar (`gh api repos/<owner>/<repo> --jq .id`; en los ejemplos, el ficticio `123456789`). Se rechaza `owner/repo`. |
 
-Salidas: `site_id` (segundo argumento de `front/scripts/deploy.sh`), `default_url` (`https://<site_id>.web.app`), `workload_identity_provider` y `deploy_service_account_email` (estas dos y `site_id` se copian a las variables del entorno `dev` de GitHub, ver [11.3](#113-entorno-dev-de-github-y-sus-variables)), `back_url` (URL `*.run.app` del back: `VITE_API_BASE_URL` del front y variable `BACK_API_URL` de GitHub), `back_image_repository` (ruta del repositorio de imágenes donde publica `deploy-back.sh`), `back_deploy_service_account_email` (service account `turnix-dev-back-deploy`: variable `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` de GitHub) y `region` (variable `GCP_REGION` de GitHub).
+Salidas: `site_id` (segundo argumento de `front/scripts/deploy.sh`), `default_url` (`https://<site_id>.web.app`), `workload_identity_provider` y `deploy_service_account_email` (estas dos y `site_id` se copian a las variables del entorno `dev` de GitHub, ver [11.3](#113-entorno-dev-de-github-y-sus-variables)), `back_url` (URL `*.run.app` del back: `VITE_API_BASE_URL` del front y variable `BACK_API_URL` de GitHub), `back_image_repository` (ruta del repositorio de imágenes donde publica `deploy-back.sh`), `back_deploy_service_account_email` (service account `turnix-dev-back-deploy`: variable `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` de GitHub), `region` (variable `GCP_REGION` de GitHub) y, desde `front-auth`, `firebase_api_key` (API key web de la app web de Firebase, `sensitive`: variable `FIREBASE_API_KEY` de GitHub y `VITE_FIREBASE_API_KEY` del build) y `firebase_auth_domain` (variable `FIREBASE_AUTH_DOMAIN` de GitHub y `VITE_FIREBASE_AUTH_DOMAIN` del build), ver [4.5](#45-app-web-de-firebase-para-el-inicio-de-sesión-del-front).
 
 El estado se guarda en el backend `gcs` con prefijo `envs/dev` (fijado en `arch/envs/dev/backend.tf`); el bucket llega por `backend.hcl`, que no se versiona.
 
@@ -377,12 +377,28 @@ Los comandos de administración se ejecutan con `gcloud run jobs execute turnix-
 
 **Vuelta atrás.** Revertir el commit del cambio y repetir `plan`/`apply`. La instancia `turnix-dev-db` **no se destruye** porque tiene `deletion_protection = true`: el `apply` que intente borrarla falla. Si de verdad se quiere retirar, se hace a mano y con aprobación explícita: antes hay que desactivar la protección. Identity Platform sigue activado en el proyecto aunque se retire su configuración de Terraform.
 
+### 4.5. App web de Firebase para el inicio de sesión del front
+
+El cambio `front-auth` (issue #28) añade al módulo [`hosting`](../../arch/modules/hosting/README.md) la **app web de Firebase** del front (`google_firebase_web_app`, `display_name` = `site_id`, normalmente `turnix-dev-web`, y `deletion_policy = "ABANDON"`: si el recurso se destruye por error, la app y su API key siguen existiendo en Firebase). De su configuración salen la API key web y el `authDomain` que el build del front necesita para Firebase Auth, expuestos como salidas `firebase_api_key` (`sensitive`) y `firebase_auth_domain` de `envs/dev`. Son configuración **pública** (van en el bundle): `sensitive` solo evita que la API key se imprima en planes y registros.
+
+Este `apply` va **antes** del siguiente despliegue del front, porque sin esos valores ni `front/scripts/deploy.sh` ([sección 5](#5-publicar-el-front)) ni `deploy-front.yml` ([sección 11](#11-despliegue-continuo)) publican nada. Lo ejecuta el humano, con aprobación explícita:
+
+```bash
+cd arch
+terraform -chdir=envs/dev plan -out=tfplan   # esperado con lo anterior ya aplicado: Plan: 1 to add, 0 to change, 0 to destroy (la app web)
+terraform -chdir=envs/dev apply tfplan       # solo con aprobación explícita (lo ejecuta el humano)
+terraform -chdir=envs/dev output -raw firebase_auth_domain   # p. ej. turnix-dev-example.firebaseapp.com
+terraform -chdir=envs/dev output -raw firebase_api_key       # no la pegues en issues, PRs ni chats
+```
+
+El recuento con el estado vacío está en [`arch/envs/dev/README.md`](../../arch/envs/dev/README.md) y en [`arch/envs/dev/tests/import_test.sh`](../../arch/envs/dev/tests/import_test.sh). Si el plan muestra cambios o destrucciones, no se aplica. La configuración de la app se lee en el `apply`, así que el `authDomain` no se ve en el plan. Después, crear las variables `FIREBASE_API_KEY` y `FIREBASE_AUTH_DOMAIN` del entorno `dev` de GitHub ([11.3](#113-entorno-dev-de-github-y-sus-variables)) **antes del siguiente merge en `main`**.
+
 ## 5. Publicar el front
 
 [`front/scripts/deploy.sh`](../../front/scripts/deploy.sh) recibe `<project_id> <site_id> [app_env]` y:
 
-1. Valida los argumentos, exige `VITE_API_BASE_URL` (URL pública del back) en el entorno y comprueba que `firebase` y `pnpm` están instalados.
-2. Ejecuta `pnpm build` con `VITE_APP_ENV=<app_env>` (por defecto `dev`) y `VITE_API_BASE_URL`. Ambas son configuración **pública** que se incrusta en el bundle (la página muestra el entorno y el estado del API); nunca se ponen secretos en variables `VITE_*`. Si el build falla, no publica nada.
+1. Valida los argumentos, exige en el entorno `VITE_API_BASE_URL` (URL pública del back) y la configuración web de Firebase Auth (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN` y `VITE_FIREBASE_PROJECT_ID`, [4.5](#45-app-web-de-firebase-para-el-inicio-de-sesión-del-front)) y comprueba que `firebase` y `pnpm` están instalados.
+2. Ejecuta `pnpm build` con `VITE_APP_ENV=<app_env>` (por defecto `dev`), `VITE_API_BASE_URL` y las tres `VITE_FIREBASE_*`. Todas son configuración **pública** que se incrusta en el bundle (la página muestra el entorno y el estado del API, y el inicio de sesión usa Firebase Auth); nunca se ponen secretos en variables `VITE_*`. Si el build falla, no publica nada.
 3. Asocia el *target* `web` de [`front/firebase.json`](../../front/firebase.json) al site: `firebase target:apply hosting web <site_id> --project <project_id>`. Esto genera `front/.firebaserc`, que está ignorado por git y no se versiona.
 4. Publica `front/dist` con `firebase deploy --only hosting:web --project <project_id> --non-interactive`.
 
@@ -395,7 +411,10 @@ cd arch
 PROJECT_ID=turnix-dev-example
 SITE_ID="$(terraform -chdir=envs/dev output -raw site_id)"   # normalmente turnix-dev-web
 VITE_API_BASE_URL="$(terraform -chdir=envs/dev output -raw back_url)"   # URL *.run.app del back
-export VITE_API_BASE_URL
+VITE_FIREBASE_API_KEY="$(terraform -chdir=envs/dev output -raw firebase_api_key)"
+VITE_FIREBASE_AUTH_DOMAIN="$(terraform -chdir=envs/dev output -raw firebase_auth_domain)"
+VITE_FIREBASE_PROJECT_ID="$PROJECT_ID"
+export VITE_API_BASE_URL VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID
 (cd ../front && bash scripts/deploy.sh "$PROJECT_ID" "$SITE_ID")
 ```
 
@@ -407,6 +426,7 @@ Errores del script, sin llegar a publicar nada:
 |---|---|---|
 | Faltan `project_id` o `site_id`, o sobran argumentos | `2` | `Uso: deploy.sh <project_id> <site_id> [app_env]` |
 | Falta `VITE_API_BASE_URL` en el entorno | `2` | `Error: falta VITE_API_BASE_URL (URL pública del API del back). Ejemplo: ...` |
+| Falta `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN` o `VITE_FIREBASE_PROJECT_ID` | `2` | `Error: falta <VARIABLE> (configuración web de Firebase Auth; en dev sale de terraform output de arch/envs/dev).` |
 | Firebase CLI no instalada | `1` | `Error: no se encuentra la Firebase CLI (firebase). Instálala con: npm install -g firebase-tools` |
 | pnpm no disponible | `1` | `Error: no se encuentra pnpm. Actívalo con: corepack enable pnpm` |
 | Falla el build | `1` | `Error: el build ha fallado; no se publica nada.` |
@@ -436,7 +456,17 @@ curl -s "https://${SITE_ID}.web.app" | grep -o '<title>[^<]*'
 curl -s -o /dev/null -w '%{http_code}\n' "https://${SITE_ID}.web.app/cualquier/ruta"
 ```
 
-La primera debe mostrar un `<title>` con `Turnix`; la segunda, `200`. Si el rewrite de `front/firebase.json` no estuviera aplicado, la ruta profunda daría `404` al recargar. Comprueba la URL del site de Turnix (`turnix-dev-web` o el `site_id` configurado), no la del site por defecto `<project_id>.web.app`. En el navegador, la página muestra `Turnix`, el entorno `dev` y «API: pong (versión …)», y la consola de las herramientas de desarrollo **no** muestra errores de CORS. Si aparece «No se pudo conectar con el API», revisa que el back esté publicado, que `VITE_API_BASE_URL` del build sea `back_url` y que `CORS_ALLOWED_ORIGINS` del servicio incluya el site. Tras el primer despliegue la URL puede tardar unos minutos en servir el contenido.
+La primera debe mostrar un `<title>` con `Turnix`; la segunda, `200`. Si el rewrite de `front/firebase.json` no estuviera aplicado, la ruta profunda daría `404` al recargar. Comprueba la URL del site de Turnix (`turnix-dev-web` o el `site_id` configurado), no la del site por defecto `<project_id>.web.app`. En el navegador, sin sesión cualquier ruta lleva a la pantalla de inicio de sesión; tras entrar ([Inicio de sesión](#inicio-de-sesión)), la página muestra `Turnix`, el entorno `dev` y «API: pong (versión …)», y la consola de las herramientas de desarrollo **no** muestra errores de CORS. Si aparece «No se pudo conectar con el API», revisa que el back esté publicado, que `VITE_API_BASE_URL` del build sea `back_url` y que `CORS_ALLOWED_ORIGINS` del servicio incluya el site. Tras el primer despliegue la URL puede tardar unos minutos en servir el contenido.
+
+### Inicio de sesión
+
+Tras publicar el front con la configuración de Firebase (a mano, [sección 5](#5-publicar-el-front), o con `deploy-front.yml`, [11.5](#115-primer-despliegue)), comprueba el login en el navegador con un superadministrador ya creado con la [guía del primer superadministrador](first-superadmin.md) (con su contraseña fijada, [§3](first-superadmin.md#3-fijar-la-contraseña)):
+
+1. Abre `https://<site_id>.web.app/` sin sesión: se muestra la pantalla de inicio de sesión («Accede a Turnix», con el botón «Iniciar sesión» y el enlace «¿Has olvidado tu contraseña?»), sin ningún enlace de registro.
+2. Entra con su email y su contraseña: se llega a la portada y la cabecera muestra «Hola, <nombre>» con el nombre guardado en el back (`GET /api/v1/me`, [verificación de la guía](first-superadmin.md#4-verificación)) y el botón «Cerrar sesión» (en móvil, solo su icono).
+3. Recarga la página: la sesión se conserva. Pulsa «Cerrar sesión»: vuelve al inicio de sesión y `/` deja de ser accesible.
+
+Si en lugar de la aplicación aparece «La aplicación no está configurada», el build se hizo sin alguna `VITE_FIREBASE_*` (revisa [4.5](#45-app-web-de-firebase-para-el-inicio-de-sesión-del-front) y [11.3](#113-entorno-dev-de-github-y-sus-variables)). Si el login funciona pero se ve «Acceso no autorizado», la cuenta existe en Firebase pero no en la base de datos del back o está desactivada (`403` de `/api/v1/me`): repite el alta de la guía del primer superadministrador en el entorno correcto. Si tras entrar se avisa de que no se han podido cargar sus datos, el back no responde a `/api/v1/me` (revisa la comprobación del back de arriba y que `CORS_ALLOWED_ORIGINS` incluya el site).
 
 ## 7. Verificación local de calidad (sin credenciales)
 
@@ -596,7 +626,7 @@ No borres el `terraform.tfstate` local para "empezar de cero": perderías el reg
 
 ## 11. Despliegue continuo
 
-Desde el cambio `front-deploy-pipeline` (issue #5), las Pull Requests ejecutan las comprobaciones del front y cada push a `main` publica el front en el site de `dev` sin intervención manual ni credenciales personales. Desde `back-skeleton` (issue #6), las PR ejecutan también las comprobaciones del back y el despliegue del front exige la URL del back (`BACK_API_URL`). Desde `back-deploy-pipeline` (issue #16), cada push a `main` publica también el back en `turnix-dev-back` con su propio workflow, independiente del del front y en paralelo con él. Decisión y alternativas en el [ADR 0001](../adr/0001-ci-cd-github-actions-wif.md); visión general y diagrama en [`docs/architecture.md` §7](../architecture.md#7-despliegue-continuo). La publicación manual del front ([sección 5](#5-publicar-el-front)) y del back ([4.3](#43-publicar-el-back-en-cloud-run)) sigue disponible.
+Desde el cambio `front-deploy-pipeline` (issue #5), las Pull Requests ejecutan las comprobaciones del front y cada push a `main` publica el front en el site de `dev` sin intervención manual ni credenciales personales. Desde `back-skeleton` (issue #6), las PR ejecutan también las comprobaciones del back y el despliegue del front exige la URL del back (`BACK_API_URL`). Desde `back-deploy-pipeline` (issue #16), cada push a `main` publica también el back en `turnix-dev-back` con su propio workflow, independiente del del front y en paralelo con él. Desde `front-auth` (issue #28), el despliegue del front exige además la configuración web de Firebase Auth (`FIREBASE_API_KEY` y `FIREBASE_AUTH_DOMAIN`). Decisión y alternativas en el [ADR 0001](../adr/0001-ci-cd-github-actions-wif.md); visión general y diagrama en [`docs/architecture.md` §7](../architecture.md#7-despliegue-continuo). La publicación manual del front ([sección 5](#5-publicar-el-front)) y del back ([4.3](#43-publicar-el-back-en-cloud-run)) sigue disponible.
 
 ### 11.1. Workflows
 
@@ -605,7 +635,7 @@ Desde el cambio `front-deploy-pipeline` (issue #5), las Pull Requests ejecutan l
 | [`front-checks.yml`](../../.github/workflows/front-checks.yml) | `workflow_call` (lo llaman los otros dos) | Única definición de las comprobaciones del front, en `front/`: Node 22, `corepack enable pnpm`, `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm exec playwright install --with-deps chromium` y `pnpm test:e2e` (incluye accesibilidad). Job `front`. |
 | [`back-checks.yml`](../../.github/workflows/back-checks.yml) | `workflow_call` (lo llaman `ci.yml` y `deploy-back.yml`) | Única definición de las comprobaciones del back, en `back/`: `astral-sh/setup-uv` (fijado por SHA), `uv sync --frozen`, `ruff check`, `ruff format --check`, `mypy src`, `pytest` y `python -m turnix_back.openapi_export --check` (contrato [`docs/contracts/openapi.yaml`](../contracts/README.md) al día). Job `back`. Solo `contents: read`; nunca despliega. |
 | [`ci.yml`](../../.github/workflows/ci.yml) | `pull_request` contra `develop` y `main` | Job `front` (llama a `front-checks.yml`), job `back` (llama a `back-checks.yml`) y job `workflows`, que valida los propios workflows: `actionlint` (release 1.7.12 fijada y comprobada por SHA-256), el test estructural [`.github/tests/test_workflows.py`](../../.github/tests/test_workflows.py), los tests de [`verify-site.sh`](../../.github/tests/verify_site_test.sh) y de [`verify-back.sh`](../../.github/tests/verify_back_test.sh) y `shellcheck`. Solo `contents: read`: no obtiene credenciales de Google Cloud ni despliega. Un push nuevo a la PR cancela la ejecución anterior. |
-| [`deploy-front.yml`](../../.github/workflows/deploy-front.yml) | `push` a `main` (merge de `release/*` o `hotfix/*`) y `workflow_dispatch` | Job `checks` (llama a `front-checks.yml`) y, solo si pasa, job `deploy` en el entorno `dev` de GitHub: comprueba las cinco variables del entorno (incluida `BACK_API_URL`), instala dependencias, se autentica con `google-github-actions/auth` por Workload Identity Federation (credenciales de corta duración), instala `firebase-tools` 16.0.1, publica con `front/scripts/deploy.sh "$GCP_PROJECT_ID" "$FIREBASE_SITE_ID" dev` (con `VITE_API_BASE_URL` = `vars.BACK_API_URL`) y verifica el site con [`.github/scripts/verify-site.sh`](../../.github/scripts/verify-site.sh). |
+| [`deploy-front.yml`](../../.github/workflows/deploy-front.yml) | `push` a `main` (merge de `release/*` o `hotfix/*`) y `workflow_dispatch` | Job `checks` (llama a `front-checks.yml`) y, solo si pasa, job `deploy` en el entorno `dev` de GitHub: comprueba las siete variables que usa (`GCP_PROJECT_ID`, `FIREBASE_SITE_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `BACK_API_URL`, `FIREBASE_API_KEY` y `FIREBASE_AUTH_DOMAIN`), instala dependencias, se autentica con `google-github-actions/auth` por Workload Identity Federation (credenciales de corta duración), instala `firebase-tools` 16.0.1, publica con `front/scripts/deploy.sh "$GCP_PROJECT_ID" "$FIREBASE_SITE_ID" dev` (con `VITE_API_BASE_URL` = `vars.BACK_API_URL`, `VITE_FIREBASE_API_KEY` = `vars.FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN` = `vars.FIREBASE_AUTH_DOMAIN` y `VITE_FIREBASE_PROJECT_ID` = `vars.GCP_PROJECT_ID`) y verifica el site con [`.github/scripts/verify-site.sh`](../../.github/scripts/verify-site.sh). |
 | [`deploy-back.yml`](../../.github/workflows/deploy-back.yml) | `push` a `main` (merge de `release/*` o `hotfix/*`) y `workflow_dispatch` | Job `checks` (llama a `back-checks.yml`) y, solo si pasa, job `deploy` en el entorno `dev` de GitHub (timeout de 20 min): comprueba las cinco variables que usa (`GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` y `BACK_API_URL`), hace *checkout*, calcula la versión con [`back/scripts/back-version.sh`](../../back/scripts/back-version.sh) (`<X.Y.Z>-<sha7>`, exportada como `BACK_VERSION`), se autentica con `google-github-actions/auth` por Workload Identity Federation con la service account `turnix-dev-back-deploy`, instala `gcloud` con `google-github-actions/setup-gcloud`, configura Docker para `<región>-docker.pkg.dev`, publica con [`back/scripts/deploy-back.sh`](../../back/scripts/deploy-back.sh) `"$GCP_PROJECT_ID" "$GCP_REGION" "$BACK_VERSION"` y verifica con [`.github/scripts/verify-back.sh`](../../.github/scripts/verify-back.sh) `"$BACK_API_URL" "$BACK_VERSION"`. |
 
 - En cada workflow de despliegue, `deploy` es el único job con `id-token: write`. Todas las acciones de terceros están fijadas por SHA de commit.
@@ -637,6 +667,7 @@ Con aprobación explícita y tras revisar cada plan:
    ```
 
    Las 5 altas son la service account `turnix-dev-back-deploy` (`module.ci_identity`), su binding `roles/iam.workloadIdentityUser` para el `principalSet` del repositorio y sus 3 bindings de recurso: `google_artifact_registry_repository_iam_member.back_deploy_writer` (`roles/artifactregistry.writer` sobre `turnix-dev-images`), `google_cloud_run_v2_service_iam_member.back_deploy_developer` (`roles/run.developer` sobre `turnix-dev-back`) y `google_service_account_iam_member.back_deploy_act_as` (`roles/iam.serviceAccountUser` sobre la SA `turnix-dev-back`). Ningún `google_project_iam_member` nuevo. Si el plan muestra cambios o destrucciones, no se aplica. Después, crear `GCP_REGION` y `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` ([11.3](#113-entorno-dev-de-github-y-sus-variables)) **antes del siguiente merge en `main`**.
+5. **Inicio de sesión del front (`front-auth`):** aplicar `arch/envs/dev` para crear la app web de Firebase ([4.5](#45-app-web-de-firebase-para-el-inicio-de-sesión-del-front); plan esperado con lo anterior ya aplicado: `1 to add, 0 to change, 0 to destroy`) y crear `FIREBASE_API_KEY` y `FIREBASE_AUTH_DOMAIN` ([11.3](#113-entorno-dev-de-github-y-sus-variables)) **antes del siguiente merge en `main`**.
 
 ### 11.3. Entorno `dev` de GitHub y sus variables
 
@@ -650,7 +681,7 @@ Los jobs `deploy` de `deploy-front.yml` y `deploy-back.yml` leen los identificad
 
    Recomendado: en *Deployment branches and tags*, limitar el entorno a la rama `main` (*Selected branches and tags*). Es una segunda barrera además de la condición de la federación.
 
-2. Copiar las salidas de Terraform a las siete variables, desde la carpeta `arch/` y con la sesión de `gh` en el repositorio:
+2. Copiar las salidas de Terraform a las nueve variables (siete las usa `deploy-front.yml` y cinco `deploy-back.yml`; tres son comunes), desde la carpeta `arch/` y con la sesión de `gh` en el repositorio:
 
    | Variable (entorno `dev`) | Origen | La usa |
    |---|---|---|
@@ -661,6 +692,10 @@ Los jobs `deploy` de `deploy-front.yml` y `deploy-back.yml` leen los identificad
    | `GCP_REGION` | `terraform output -raw region` | back |
    | `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` | `terraform output -raw back_deploy_service_account_email` | back |
    | `BACK_API_URL` | `terraform output -raw back_url` (crearla tras la primera publicación del back, [4.3](#43-publicar-el-back-en-cloud-run)) | front (build) y back (verificación) |
+   | `FIREBASE_API_KEY` | `terraform output -raw firebase_api_key` (tras el `apply` de [4.5](#45-app-web-de-firebase-para-el-inicio-de-sesión-del-front)) | front (build, `VITE_FIREBASE_API_KEY`) |
+   | `FIREBASE_AUTH_DOMAIN` | `terraform output -raw firebase_auth_domain` (tras el `apply` de [4.5](#45-app-web-de-firebase-para-el-inicio-de-sesión-del-front)) | front (build, `VITE_FIREBASE_AUTH_DOMAIN`) |
+
+   `GCP_PROJECT_ID` llega además al build del front como `VITE_FIREBASE_PROJECT_ID`. `FIREBASE_API_KEY` y `FIREBASE_AUTH_DOMAIN` son **variables, no secretos**: la API key web de Firebase es un identificador público que va en el bundle (la protección la dan Firebase Auth, el registro desactivado y la autorización del back). Aun así, no se versiona ni se pega en issues o PRs.
 
    ```bash
    cd arch
@@ -672,12 +707,15 @@ Los jobs `deploy` de `deploy-front.yml` y `deploy-back.yml` leen los identificad
    # Despliegue del back (back-deploy-pipeline), tras el apply de 11.2 paso 4
    gh variable set GCP_REGION --env dev --body "$(terraform -chdir=envs/dev output -raw region)"
    gh variable set GCP_BACK_DEPLOY_SERVICE_ACCOUNT --env dev --body "$(terraform -chdir=envs/dev output -raw back_deploy_service_account_email)"
-   gh variable list --env dev     # deben aparecer las siete
+   # Inicio de sesión del front (front-auth), tras el apply de 4.5
+   gh variable set FIREBASE_API_KEY --env dev --body "$(terraform -chdir=envs/dev output -raw firebase_api_key)"
+   gh variable set FIREBASE_AUTH_DOMAIN --env dev --body "$(terraform -chdir=envs/dev output -raw firebase_auth_domain)"
+   gh variable list --env dev     # deben aparecer las nueve
    ```
 
-   Formato esperado (valores ficticios): `GCP_WORKLOAD_IDENTITY_PROVIDER` = `projects/<número-de-proyecto>/locations/global/workloadIdentityPools/turnix-dev-github/providers/github`, `GCP_DEPLOY_SERVICE_ACCOUNT` = `turnix-dev-front-deploy@turnix-dev-example.iam.gserviceaccount.com`, `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` = `turnix-dev-back-deploy@turnix-dev-example.iam.gserviceaccount.com`, `GCP_REGION` = `europe-southwest1` y `BACK_API_URL` = `https://turnix-dev-back-abc123-no.a.run.app`. Las variables de proveedor y región son las mismas para los dos pipelines; cada uno usa su propia service account.
+   Formato esperado (valores ficticios): `GCP_WORKLOAD_IDENTITY_PROVIDER` = `projects/<número-de-proyecto>/locations/global/workloadIdentityPools/turnix-dev-github/providers/github`, `GCP_DEPLOY_SERVICE_ACCOUNT` = `turnix-dev-front-deploy@turnix-dev-example.iam.gserviceaccount.com`, `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` = `turnix-dev-back-deploy@turnix-dev-example.iam.gserviceaccount.com`, `GCP_REGION` = `europe-southwest1`, `BACK_API_URL` = `https://turnix-dev-back-abc123-no.a.run.app` y `FIREBASE_AUTH_DOMAIN` = `turnix-dev-example.firebaseapp.com`. Las variables de proveedor y región son las mismas para los dos pipelines; cada uno usa su propia service account.
 
-   > **Orden:** `BACK_API_URL` se crea después de publicar el back por primera vez, y `GCP_REGION` y `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` después del `apply` de [11.2](#112-requisitos-los-aplica-el-humano) (paso 4); todas **antes del siguiente merge en `main`**. Si falta alguna, el job `deploy` del workflow que la usa falla en *Comprobar variables del entorno dev*, antes de autenticarse en Google Cloud, con `::error::Falta la variable '<NOMBRE>' en el entorno 'dev' de GitHub` ([11.6](#116-diagnóstico)). Si cambia la URL del back, se actualiza la variable y se vuelve a publicar el front.
+   > **Orden:** `BACK_API_URL` se crea después de publicar el back por primera vez, y `GCP_REGION` y `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` después del `apply` de [11.2](#112-requisitos-los-aplica-el-humano) (paso 4), y `FIREBASE_API_KEY` y `FIREBASE_AUTH_DOMAIN` después del `apply` de [4.5](#45-app-web-de-firebase-para-el-inicio-de-sesión-del-front) (paso 5 de 11.2); todas **antes del siguiente merge en `main`**. Si falta alguna, el job `deploy` del workflow que la usa falla en *Comprobar variables del entorno dev*, antes de autenticarse en Google Cloud, con `::error::Falta la variable '<NOMBRE>' en el entorno 'dev' de GitHub` ([11.6](#116-diagnóstico)). Si cambia la URL del back, se actualiza la variable y se vuelve a publicar el front.
 
 La misma tabla está en el [README de `envs/dev`](../../arch/envs/dev/README.md#salidas--variables-del-entorno-dev-de-github).
 
@@ -714,9 +752,9 @@ Cada workflow de despliegue solo existe en `main` cuando llega allí con la prim
   gh run watch      # elegir la ejecución en curso
   ```
 
-Comprueba que `checks` y `deploy` terminan en verde, que el paso *Verificar el site publicado* muestra `==> Site verificado: https://<site_id>.web.app` y, si quieres, repite la [comprobación](#6-comprobación) a mano. El entorno `dev` de GitHub muestra el enlace al site del último despliegue. Si algo falla, ver [11.6](#116-diagnóstico).
+Comprueba que `checks` y `deploy` terminan en verde, que el paso *Verificar el site publicado* muestra `==> Site verificado: https://<site_id>.web.app` y, si quieres, repite la [comprobación](#6-comprobación) a mano. Tras el primer despliegue con `front-auth`, comprueba además el [inicio de sesión](#inicio-de-sesión) con el superadministrador de la [guía del primer superadministrador](first-superadmin.md). El entorno `dev` de GitHub muestra el enlace al site del último despliegue. Si algo falla, ver [11.6](#116-diagnóstico).
 
-**Back.** Antes del primer despliegue automático deben estar hechos los pasos de [11.2](#112-requisitos-los-aplica-el-humano) (incluido el paso 4) y creadas las siete variables de [11.3](#113-entorno-dev-de-github-y-sus-variables). El merge de la `release/*` en `main` dispara `deploy-back.yml` en paralelo con `deploy-front.yml`; para lanzarlo a mano (también solo con `--ref main`):
+**Back.** Antes del primer despliegue automático deben estar hechos los pasos de [11.2](#112-requisitos-los-aplica-el-humano) (incluido el paso 4) y creadas las cinco variables que usa `deploy-back.yml` (de las nueve) de [11.3](#113-entorno-dev-de-github-y-sus-variables). El merge de la `release/*` en `main` dispara `deploy-back.yml` en paralelo con `deploy-front.yml`; para lanzarlo a mano (también solo con `--ref main`):
 
 ```bash
 gh workflow run deploy-back.yml --ref main
@@ -732,7 +770,7 @@ Comprueba que `checks` y `deploy` terminan en verde, que *Calcular la versión p
 |---|---|---|
 | Falla `checks` (lint, tests, build o e2e) | El código de `main` no pasa las comprobaciones. | No se despliega nada; el site conserva la versión anterior. Reproducir en local (`pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm test:e2e` en `front/`) y corregir con una `hotfix/*`. |
 | `deploy-back.yml`: falla `checks` (`ruff`, `mypy`, `pytest` o contrato OpenAPI) | El back de `main` no pasa las comprobaciones. | No se construye ni se publica nada; `turnix-dev-back` conserva la revisión anterior. Reproducir en local con los comandos del back de la [sección 7](#7-verificación-local-de-calidad-sin-credenciales) y corregir con una `hotfix/*`. |
-| `::error::Falta la variable '<NOMBRE>' en el entorno 'dev' de GitHub` en *Comprobar variables del entorno dev* | Variable no creada, vacía o creada en otro entorno (típico con `BACK_API_URL` si se mergea en `main` antes de publicar el back, o con `GCP_REGION` / `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` si se mergea antes de crearlas). | Crearla como en [11.3](#113-entorno-dev-de-github-y-sus-variables) y comprobar con `gh variable list --env dev`. |
+| `::error::Falta la variable '<NOMBRE>' en el entorno 'dev' de GitHub` en *Comprobar variables del entorno dev* | Variable no creada, vacía o creada en otro entorno (típico con `BACK_API_URL` si se mergea en `main` antes de publicar el back, o con `GCP_REGION` / `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` y `FIREBASE_API_KEY` / `FIREBASE_AUTH_DOMAIN` si se mergea antes de crearlas). | Crearla como en [11.3](#113-entorno-dev-de-github-y-sus-variables) y comprobar con `gh variable list --env dev`. |
 | `Branch "<rama>" is not allowed to deploy to dev due to environment protection rules` | Ejecución desde una rama distinta de `main` con el entorno limitado a `main`. | Lanzar con `--ref main`. Es el comportamiento esperado. |
 | *Autenticación en Google Cloud* (front o back) falla con `unauthorized_client` / `The given credential is rejected by the attribute condition` | El token no cumple la condición del proveedor: viene de otra rama (`workflow_dispatch` con `--ref` distinto de `main`), de un fork u otro repositorio, o `github_repository_id` de `terraform.tfvars` no es el id real del repositorio. | Lanzar desde `main`. Si ocurre desde `main`, comprobar `gh api repos/<owner>/<repo> --jq .id` contra `github_repository_id` y, si difiere, corregirlo y volver a aplicar `envs/dev` (con aprobación). |
 | *Autenticación* o el primer comando de Google falla con `Permission 'iam.serviceAccounts.getAccessToken' denied` o `PERMISSION_DENIED` sobre `iamcredentials`/`sts` | Falta el binding `roles/iam.workloadIdentityUser`, las APIs `iamcredentials`/`sts` no están habilitadas (bootstrap sin re-aplicar) o `GCP_WORKLOAD_IDENTITY_PROVIDER`/`GCP_DEPLOY_SERVICE_ACCOUNT` (o `GCP_BACK_DEPLOY_SERVICE_ACCOUNT` en el back) están mal copiadas. Tras un `apply` reciente, IAM puede tardar unos minutos en propagarse. | Revisar [11.2](#112-requisitos-los-aplica-el-humano) y [11.3](#113-entorno-dev-de-github-y-sus-variables); esperar unos minutos y relanzar. |
@@ -836,6 +874,7 @@ bash .github/tests/verify_back_test.sh          # verify-back.sh: /health, versi
 - Decisión de CI/CD: [ADR 0001](../adr/0001-ci-cd-github-actions-wif.md).
 - Cambio de OpenSpec de Firebase Auth, la red privada y Cloud SQL: `auth-database-infra` (en `openspec/changes/` mientras está en curso; en `openspec/changes/archive/` una vez archivado).
 - Acceso privado a la base de datos sin contraseñas: [ADR 0003](../adr/0003-acceso-privado-base-de-datos.md).
+- Cambio de OpenSpec del inicio de sesión del front: `front-auth` (en `openspec/changes/` mientras está en curso; en `openspec/changes/archive/` una vez archivado). Sesión y acceso en el front: [`docs/architecture.md` §8.1](../architecture.md#81-sesión-y-acceso-en-el-front).
 - Alta del primer superadministrador de un entorno: [`docs/guides/first-superadmin.md`](first-superadmin.md).
 - Reglas de infraestructura: [`arch/AGENTS.md`](../../arch/AGENTS.md).
 - Arquitectura de despliegue: [`docs/architecture.md`](../architecture.md).

@@ -26,18 +26,19 @@ check() {
 
 if [[ ${status} -eq 0 ]]; then printf 'PASS: terraform test termina con éxito\n'; else printf 'FAIL: terraform test termina con éxito\n'; failures=$((failures + 1)); fi
 check 'module.hosting.google_firebase_project.this will be imported' "el proyecto Firebase se importa"
-# Altas (28):
+# Altas (29):
 # - 16 previas: site de hosting + identidad de despliegue del front (pool,
 #   proveedor, SA, binding workloadIdentityUser y 2 roles de proyecto) + back
 #   (repositorio, SA, servicio y binding público) + identidad de despliegue del back
 #   (SA, binding workloadIdentityUser y 3 roles de recurso);
 # - 12 de auth-database-infra: Identity Platform (1) + red (VPC, subred, rango PSA y
 #   conexión de service networking: 4) + BD (instancia, base de datos y usuario IAM
-#   del back: 3) + job de administración (1) + roles de proyecto de la SA del back (3).
+#   del back: 3) + job de administración (1) + roles de proyecto de la SA del back (3);
+# - 1 de front-auth: app web de Firebase del front (design D11).
 # Identity Platform se crea (no se importa): la comprobación en solo lectura del
 # proyecto (tarea 6.2) decide si hace falta un import en imports.tf.
 # Ningún cambio ni destrucción.
-check 'Plan: 1 to import, 28 to add, 0 to change, 0 to destroy.' "plan: 1 import, 28 altas, 0 cambios, 0 destrucciones"
+check 'Plan: 1 to import, 29 to add, 0 to change, 0 to destroy.' "plan: 1 import, 29 altas, 0 cambios, 0 destrucciones"
 if [[ "${output}" == *'google_firebase_project.this will be created'* ]]; then
   printf 'FAIL: el proyecto Firebase no se crea\n'
   failures=$((failures + 1))
@@ -146,6 +147,18 @@ check_block "${idp}" '+ anonymous { + enabled = false }' "identity: anónimo des
 check_block "${idp}" '+ phone_number { + enabled = false }' "identity: teléfono deshabilitado"
 check_block "${idp}" '+ disabled_user_deletion = true + disabled_user_signup = true' "identity: alta y borrado por el usuario desactivados"
 check_block "${idp}" '+ authorized_domains = [ + "turnix-dev-web.web.app", + "turnix-dev-web.firebaseapp.com", + "localhost", ]' "identity: dominios del site y localhost"
+
+# Spec identity-platform, "App web de Firebase del entorno" (design D11 de
+# front-auth): app web del front y salidas para las variables FIREBASE_* de GitHub.
+# El authDomain se lee en el apply (la configuración depende de la app por crear),
+# así que su salida solo se puede comprobar aquí, en el plan.
+webapp='module.hosting.google_firebase_web_app.this'
+check "${webapp} will be created" "hosting: app web de Firebase"
+check_block "${webapp}" '+ deletion_policy = "ABANDON"' "hosting: app web con deletion_policy ABANDON"
+check_block "${webapp}" '+ display_name = "turnix-dev-web"' "hosting: app web turnix-dev-web"
+check_block "${webapp}" '+ project = "turnix-dev-example"' "hosting: app web en turnix-dev-example"
+check_flat '+ firebase_api_key = (sensitive value)' "salida firebase_api_key sensible"
+check_flat '+ firebase_auth_domain = (known after apply)' "salida firebase_auth_domain"
 
 # Spec database-infrastructure, "Red privada del entorno" (design D2).
 check_block 'module.network.google_compute_network.this' '+ auto_create_subnetworks = false' "network: VPC sin subredes automáticas"

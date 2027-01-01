@@ -101,7 +101,7 @@ Decisión documentada en [ADR 0001](adr/0001-ci-cd-github-actions-wif.md). Cubre
 - **Versión publicada del back:** `<X.Y.Z>-<sha7>`, la `version` de `[project]` en `back/pyproject.toml` seguida de los 7 primeros caracteres del commit (p. ej. `0.3.0-3f2c1ab`). Es la etiqueta de la imagen y el `APP_VERSION` que devuelve `/api/v1/ping`; la publicación manual con `deploy-back.sh` usa el mismo valor por defecto.
 - Las comprobaciones se definen una sola vez por componente (`front-checks.yml` y `back-checks.yml`, workflows reutilizables) y actúan como puerta del despliegue: si fallan, no se publica nada y el entorno conserva la versión anterior.
 - Un solo despliegue a la vez por entorno **y componente**: cada workflow tiene su grupo de concurrencia (`deploy-front-dev`, `deploy-back-dev`) sin cancelación; un despliegue en curso no se cancela ni se solapa con el siguiente del mismo componente. Al ser independientes, durante un despliegue puede haber una ventana corta con front nuevo y back anterior (o viceversa); se acepta porque los cambios del contrato son aditivos y versionados (`/api/v1`).
-- Los identificadores del entorno (proyecto, región, site, proveedor de identidad, service accounts de despliegue y URL del back) son variables del entorno `dev` de GitHub, no están en el código.
+- Los identificadores del entorno (proyecto, región, site, proveedor de identidad, service accounts de despliegue y URL del back) y la configuración web de Firebase que recibe el build del front (API key web y `authDomain`, públicas; §8.1) son variables del entorno `dev` de GitHub, no están en el código.
 - Mientras no exista `prod`, `main` despliega en `dev`; cuando exista, pasará a desplegar en `prod` en otro cambio.
 
 ```mermaid
@@ -131,7 +131,7 @@ El código de `front/src/` se organiza solo en estas capas, más `main.tsx` (arr
 
 - `app/`: router, providers, layout y páginas transversales (p. ej. la página «no encontrada»).
 - `api/`: cliente generado, `client.ts` y hooks de TanStack Query por operación.
-- `auth/`: reservada para Firebase Auth, la sesión y las guardas de ruta. *Pendiente* (#28).
+- `auth/`: sesión con Firebase Auth (cambio `front-auth`, issue #28): la interfaz `AuthGateway`, su adaptador de Firebase (`firebaseAuthGateway.ts`, único fichero que importa el SDK) y `AuthProvider` / `useSession`. Ver [Sesión y acceso en el front](#81-sesión-y-acceso-en-el-front).
 - `features/<nombre>/`: una carpeta por funcionalidad.
 - `components/`: UI reutilizable sin dominio ni datos.
 - `i18n/`: textos visibles (`es.json`) y su inicialización.
@@ -145,7 +145,7 @@ flowchart TD
     MAIN["main.tsx"] --> APP["app/"]
     MAIN --> I18N["i18n/"]
     APP --> FEAT["features/(nombre)/"]
-    APP --> AUTH["auth/ (Pendiente, #28)"]
+    APP --> AUTH["auth/ (sesión con Firebase Auth)"]
     APP --> API["api/"]
     APP --> COMP["components/"]
     APP --> I18N
@@ -173,3 +173,14 @@ Las reglas no negociables (fronteras entre capas, ficheros fuera de capa, textos
 | **Pull Request** | `front-checks.yml` (reutilizado por `ci.yml` y `deploy-front.yml`, §7) | `pnpm lint`, `typecheck`, `test` (con cobertura), `build` (con presupuesto de bundle) y `test:e2e`. Las validaciones cuelgan de estos comandos, así que los workflows no cambian. |
 
 Un cambio de `docs/contracts/openapi.yaml` deja el cliente generado desactualizado y hace fallar `pnpm lint` del front hasta que una tarea de `front` ejecute `pnpm generate:api` (ver [ADR 0004](adr/0004-arquitectura-front.md)).
+
+### 8.1. Sesión y acceso en el front
+
+Cambio de OpenSpec `front-auth` (issue #28, spec `web-auth`); detalle de ficheros y arnés de tests en [`front/AGENTS.md`](../front/AGENTS.md) y desarrollo local con el emulador en [`front/README.md`](../front/README.md) y en la [guía de arranque local](guides/local-dev.md) (`arch/scripts/dev-local.sh`). El front solo **identifica** con Firebase Auth; la autorización es siempre del back (§4).
+
+- **Sesión con Firebase Auth.** `AuthProvider` escucha al `AuthGateway` (`onIdTokenChanged` del SDK) y expone con `useSession` el estado `loading` / `signedIn` (con `forbidden`) / `signedOut` (con `reason: 'expired'` tras un `401`). El SDK conserva la sesión al recargar con su persistencia por defecto; el código propio no guarda tokens. Inicio de sesión con email y contraseña en `/login` y recuperación de contraseña en `/recuperar-contrasena` (confirmación neutra, exista o no la cuenta); no hay registro.
+- **Guarda de rutas como UX, no como seguridad.** `RequireSession` envuelve todas las rutas salvo `/login` y `/recuperar-contrasena`: en `loading` muestra «Cargando…», sin sesión lleva a `/login` con la ruta pedida en el `state` del router (no en la URL, así que un enlace externo no elige el destino) y, tras entrar, vuelve a ella; con `forbidden` muestra «Acceso no autorizado». Ocultar una pantalla no protege ningún dato: lo hace el back en cada petición.
+- **ID token en cada llamada al back.** `api/` no puede importar `auth/` (§8), así que `AuthProvider` registra la sesión en el cliente de API con `configureApiAuth` (`front/src/api/client.ts`): un middleware de `openapi-fetch` añade `Authorization: Bearer <ID token>` (el SDK lo refresca) a toda petición y avisa de las respuestas `401` y `403`.
+- **Reacción a `401` / `403`.** Un `401` cierra la sesión y lleva al inicio de sesión con el aviso «Tu sesión ha caducado»; un `403` deja la sesión iniciada en modo `forbidden` y muestra «Acceso no autorizado» con la opción de cerrar sesión. Al cerrar sesión se vacía la caché de TanStack Query para no mostrar datos de otro usuario.
+- **Nombre del usuario.** Con sesión y sin `403`, la cabecera pide `GET /api/v1/me` y muestra «Hola, <nombre>». «Cerrar sesión» se ofrece siempre que hay sesión, aunque falle `/me` (en ese caso se avisa de que no se han podido cargar sus datos, con «Reintentar»); en móvil el botón muestra solo un icono, con el texto accesible para lectores de pantalla.
+- **Configuración web de Firebase en el build.** El front recibe en el build `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN` y `VITE_FIREBASE_PROJECT_ID` (configuración **pública** que va en el bundle; no son secretos). En `dev` salen de la app web de Firebase que crea Terraform en [`arch/modules/hosting/`](../arch/modules/hosting/README.md) (salidas `firebase_api_key` y `firebase_auth_domain` de `arch/envs/dev`) y llegan a `deploy-front.yml` como variables `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN` y `GCP_PROJECT_ID` del entorno `dev` de GitHub (§7; [guía de despliegue](guides/deploy-dev.md#113-entorno-dev-de-github-y-sus-variables)). `front/scripts/deploy.sh` no publica nada si falta alguna y, si la aplicación arranca sin ellas, muestra «La aplicación no está configurada» en lugar de una pantalla en blanco. En local, `VITE_FIREBASE_AUTH_EMULATOR_URL` conecta con el emulador de Firebase Auth.

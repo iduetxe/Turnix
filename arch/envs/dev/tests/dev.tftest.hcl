@@ -71,7 +71,16 @@ override_resource {
     email = "turnix-dev-back-deploy@turnix-dev-example.iam.gserviceaccount.com"
   }
 }
-mock_provider "google-beta" {}
+mock_provider "google-beta" {
+  # app_id es computado: se fija en plan para comprobar la app web de module.hosting.
+  override_during = plan
+
+  mock_resource "google_firebase_web_app" {
+    defaults = {
+      app_id = "1:123456789:web:abcdef0123456789"
+    }
+  }
+}
 
 # Los mock providers no pueden importar: el recurso importado (imports.tf) se
 # simula con override_resource.
@@ -481,4 +490,28 @@ run "studio_user_must_be_an_email" {
   }
 
   expect_failures = [var.db_studio_users]
+}
+
+# Spec identity-platform, requisito "App web de Firebase del entorno" (design D11
+# de front-auth): dev registra la app web de Firebase del front y expone su
+# configuración pública para las variables FIREBASE_* del entorno dev de GitHub.
+# El authDomain se lee en el apply (la configuración depende de la app por crear):
+# la existencia de la salida firebase_auth_domain y los atributos de la app web
+# se comprueban en la salida -verbose del plan con tests/import_test.sh.
+run "dev_firebase_web_app" {
+  command = plan
+
+  variables {
+    project_id = "turnix-dev-example"
+  }
+
+  assert {
+    condition     = module.hosting.web_app_id == "1:123456789:web:abcdef0123456789"
+    error_message = "dev debe planificar la app web de Firebase del módulo hosting."
+  }
+
+  assert {
+    condition     = issensitive(output.firebase_api_key)
+    error_message = "dev debe exponer la salida firebase_api_key marcada como sensitive."
+  }
 }

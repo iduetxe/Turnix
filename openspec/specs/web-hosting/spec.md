@@ -44,7 +44,7 @@ El módulo de hosting SHALL crear un site de Firebase Hosting con el identificad
 - **THEN** Terraform usa el backend `gcs` con ese bucket y el prefijo `envs/dev`
 
 ### Requirement: Publicación del front en el site del entorno
-El repositorio SHALL incluir un procedimiento que construya la aplicación de `front/` y la publique en el site de Firebase Hosting del entorno indicado, sirviendo la SPA en cualquier ruta, sin secretos en el contenido publicado.
+El repositorio SHALL incluir un procedimiento que construya la aplicación de `front/` y la publique en el site de Firebase Hosting del entorno indicado, sirviendo la SPA en cualquier ruta, sin secretos en el contenido publicado. El procedimiento MUST exigir la URL del API del back y la configuración web de Firebase Auth antes de construir.
 
 #### Scenario: Publicación correcta
 - **GIVEN** la infraestructura de `dev` aplicada y el site `turnix-dev-web` existente
@@ -67,6 +67,10 @@ El repositorio SHALL incluir un procedimiento que construya la aplicación de `f
 #### Scenario: Build fallido
 - **WHEN** el build de `front/` falla durante la publicación
 - **THEN** el script termina con código distinto de 0 y no invoca ningún despliegue
+
+#### Scenario: Configuración de Firebase ausente
+- **WHEN** se ejecuta el script de publicación con proyecto, site y `VITE_API_BASE_URL`, pero sin `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN` o `VITE_FIREBASE_PROJECT_ID`
+- **THEN** el script termina con código distinto de 0 indicando la variable que falta, y no construye ni despliega nada
 
 ### Requirement: Calidad y seguridad de la infraestructura
 Todo el código de `arch/` de este cambio SHALL pasar `terraform fmt -check`, `terraform validate`, `tflint`, `terraform test` y `checkov` sin hallazgos sin justificar.
