@@ -104,4 +104,12 @@ describe('UiCatalogPage', () => {
     }
     expect(screen.getByRole('button', { name: 'Publicar' })).toBeDisabled();
   });
+
+  it('muestra el marcador «En progreso» en su apartado', () => {
+    renderWithProviders(<UiCatalogPage />);
+
+    const section = screen.getByRole('region', { name: 'Marcador «En progreso»' });
+    expect(within(section).getByText('En progreso')).toBeInTheDocument();
+    expect(within(section).getByText('Estamos construyendo esta pantalla.')).toBeInTheDocument();
+  });
 });

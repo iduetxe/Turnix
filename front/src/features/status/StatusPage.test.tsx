@@ -4,9 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PING_URL } from '@/test/msw/handlers';
 import { server } from '@/test/msw/server';
 import { renderWithProviders } from '@/test/renderWithProviders';
-import { HomePage } from './HomePage';
+import { StatusPage } from './StatusPage';
 
-describe('HomePage', () => {
+describe('StatusPage', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
@@ -14,7 +14,7 @@ describe('HomePage', () => {
   it('muestra el encabezado Turnix y el entorno dev cuando VITE_APP_ENV es dev', () => {
     vi.stubEnv('VITE_APP_ENV', 'dev');
 
-    renderWithProviders(<HomePage />);
+    renderWithProviders(<StatusPage />);
 
     expect(screen.getByRole('heading', { level: 1, name: 'Turnix' })).toBeInTheDocument();
     expect(screen.getByText('Entorno: dev')).toBeInTheDocument();
@@ -23,7 +23,7 @@ describe('HomePage', () => {
   it('muestra el entorno local cuando VITE_APP_ENV no está configurada', () => {
     vi.stubEnv('VITE_APP_ENV', undefined);
 
-    renderWithProviders(<HomePage />);
+    renderWithProviders(<StatusPage />);
 
     expect(screen.getByText('Entorno: local')).toBeInTheDocument();
   });
@@ -34,7 +34,7 @@ describe('HomePage', () => {
       http.get(PING_URL, () => HttpResponse.json({ message: 'pong', version: '3f2c1ab' })),
     );
 
-    renderWithProviders(<HomePage />);
+    renderWithProviders(<StatusPage />);
 
     expect(await screen.findByText('API: pong (versión 3f2c1ab)')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'Turnix' })).toBeInTheDocument();
@@ -45,7 +45,7 @@ describe('HomePage', () => {
     vi.stubEnv('VITE_APP_ENV', 'dev');
     server.use(http.get(PING_URL, () => HttpResponse.json({ detail: 'error' }, { status: 500 })));
 
-    renderWithProviders(<HomePage />);
+    renderWithProviders(<StatusPage />);
 
     expect(await screen.findByText('No se pudo conectar con el API')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'Turnix' })).toBeInTheDocument();

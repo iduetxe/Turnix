@@ -2,6 +2,7 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { render, renderHook } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
 import { MemoryRouter, type InitialEntry } from 'react-router';
+import { MY_SERVICES_QUERY_KEY, type ServiceSummary } from '@/api/services';
 import { createQueryClient } from '@/app/createQueryClient';
 import { AuthProvider } from '@/auth/AuthProvider';
 import { FakeAuthGateway, TEST_USER } from './FakeAuthGateway';
@@ -21,10 +22,29 @@ type ProviderOptions = {
   queryClient?: QueryClient;
   /** Sesión (por defecto, iniciada con el token `token-de-prueba`). */
   auth?: AuthOption;
+  /**
+   * Servicios del usuario: `useMyServices()` los entrega desde el primer render. Sin esta opción
+   * se resuelve la lista real (hoy, el servicio de ejemplo), que pasa antes por `pending`.
+   */
+  services?: ServiceSummary[];
 };
 
 function createTestQueryClient(): QueryClient {
   return createQueryClient({ retry: false });
+}
+
+/**
+ * Fija la lista de servicios del usuario como dato inicial de su query. Va en los valores por
+ * defecto de la query y no en la caché para que sobreviva al `queryClient.clear()` del cierre de
+ * sesión.
+ */
+function seedServices(queryClient: QueryClient, services: ServiceSummary[] | undefined): void {
+  if (services !== undefined) {
+    queryClient.setQueryDefaults(MY_SERVICES_QUERY_KEY, {
+      initialData: services,
+      staleTime: Infinity,
+    });
+  }
 }
 
 function createGateway(auth: AuthOption): FakeAuthGateway {
@@ -56,8 +76,8 @@ function createWrapper(queryClient: QueryClient, gateway: FakeAuthGateway, route
 }
 
 /**
- * Renderiza con router (`MemoryRouter`), un `QueryClient` nuevo sin reintentos, i18n y la sesión
- * de un `FakeAuthGateway` (devuelto como `gateway`).
+ * Renderiza con router (`MemoryRouter`), un `QueryClient` nuevo sin reintentos, i18n, la sesión
+ * de un `FakeAuthGateway` (devuelto como `gateway`) y, con `services`, los servicios del usuario.
  */
 export function renderWithProviders(
   ui: ReactElement,
@@ -65,9 +85,11 @@ export function renderWithProviders(
     route = '/',
     queryClient = createTestQueryClient(),
     auth = { status: 'signedIn' },
+    services,
   }: ProviderOptions = {},
 ) {
   const gateway = createGateway(auth);
+  seedServices(queryClient, services);
   return {
     ...render(ui, { wrapper: createWrapper(queryClient, gateway, route) }),
     queryClient,
@@ -82,9 +104,11 @@ export function renderHookWithProviders<Result>(
     route = '/',
     queryClient = createTestQueryClient(),
     auth = { status: 'signedIn' },
+    services,
   }: ProviderOptions = {},
 ) {
   const gateway = createGateway(auth);
+  seedServices(queryClient, services);
   return {
     ...renderHook(hook, { wrapper: createWrapper(queryClient, gateway, route) }),
     queryClient,

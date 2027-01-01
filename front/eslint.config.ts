@@ -61,6 +61,8 @@ const BOUNDARY_POLICIES = [
 
 /** Construcciones prohibidas (design D3) que se activan en cada zona del código. */
 type Forbidden = {
+  /** Globales `localStorage` y `sessionStorage` (solo se permiten en `lib/displayStorage`). */
+  storage: boolean;
   console: boolean;
   fetch: boolean;
   dates: boolean;
@@ -70,14 +72,17 @@ type Forbidden = {
 };
 
 const STORAGE_MESSAGE =
-  'No guardes datos en el almacenamiento del navegador: la sesión la gestiona el SDK de Firebase (en auth/) y el estado del servidor, TanStack Query.';
+  'No uses el almacenamiento del navegador directamente: la sesión la gestiona el SDK de Firebase (en auth/) y los datos de visualización se guardan con las funciones de lib/displayStorage (nunca tokens, datos personales ni datos de un Servicio).';
 
 /** Reglas nativas de ESLint para las construcciones prohibidas, con mensajes que nombran la alternativa. */
 function forbiddenRules(forbidden: Forbidden): Linter.RulesRecord {
-  const globals = [
-    { name: 'localStorage', message: STORAGE_MESSAGE },
-    { name: 'sessionStorage', message: STORAGE_MESSAGE },
-  ];
+  const globals = [];
+  if (forbidden.storage) {
+    globals.push(
+      { name: 'localStorage', message: STORAGE_MESSAGE },
+      { name: 'sessionStorage', message: STORAGE_MESSAGE },
+    );
+  }
   if (forbidden.console) {
     globals.push({
       name: 'console',
@@ -131,6 +136,8 @@ function forbiddenRules(forbidden: Forbidden): Linter.RulesRecord {
 
   return {
     'no-restricted-globals': ['error', ...globals],
+    // `window.localStorage` y `window.sessionStorage` se prohíben en todas partes: el módulo de
+    // datos de visualización usa los globales.
     'no-restricted-properties': [
       'error',
       { object: 'window', property: 'localStorage', message: STORAGE_MESSAGE },
@@ -144,6 +151,7 @@ function forbiddenRules(forbidden: Forbidden): Linter.RulesRecord {
 
 /** Todo el código: sin almacenamiento del navegador, sin console, sin HTML sin escapar ni export default. */
 const ANYWHERE: Forbidden = {
+  storage: true,
   console: true,
   fetch: false,
   dates: false,
@@ -217,6 +225,12 @@ export default defineConfig(
   { files: ['**/src/test/**'], rules: forbiddenRules({ ...IN_SRC, fetch: false }) },
   { files: ['**/src/auth/**'], rules: forbiddenRules({ ...IN_SRC, firebase: false }) },
   { files: ['**/src/lib/**'], rules: forbiddenRules({ ...IN_SRC, dates: false }) },
+  // Datos de visualización (ADR 0005): el único módulo que toca el almacenamiento del navegador, y
+  // su test, que necesita prepararlo e inspeccionarlo.
+  {
+    files: ['**/src/lib/displayStorage.ts', '**/src/lib/displayStorage.test.ts'],
+    rules: forbiddenRules({ ...IN_SRC, dates: false, storage: false }),
+  },
   // Las herramientas exigen export default en su configuración.
   {
     files: ['vite.config.ts', 'eslint.config.ts', 'playwright.config.ts'],

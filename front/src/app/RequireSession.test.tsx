@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { Route, Routes, useLocation } from 'react-router';
 import { describe, expect, it } from 'vitest';
@@ -7,6 +7,8 @@ import { FakeAuthGateway, TEST_USER } from '@/test/FakeAuthGateway';
 import { ME_URL } from '@/test/msw/handlers';
 import { server } from '@/test/msw/server';
 import { renderWithProviders, type AuthOption } from '@/test/renderWithProviders';
+import { PEDIATRICS, S1 } from '@/test/services';
+import { AppRoutes } from './AppRoutes';
 import { RequireSession } from './RequireSession';
 
 /** Muestra lo que la guarda deja en el `state` del router al llevar al inicio de sesión. */
@@ -77,4 +79,89 @@ describe('RequireSession', () => {
 
     expect(screen.getByText('contenido protegido')).toBeInTheDocument();
   });
+});
+
+/** Comprueba que no hay nada del layout de un servicio: ni barra, ni menú, ni panel. */
+function expectNoNavigation(): void {
+  expect(screen.queryByRole('banner')).not.toBeInTheDocument();
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+  expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Abrir menú' })).not.toBeInTheDocument();
+}
+
+describe('RequireSession (datos del usuario en todas las rutas con sesión)', () => {
+  it('pide /me también fuera de un servicio, aunque la pantalla no lo use', async () => {
+    let calls = 0;
+    server.use(
+      http.get(ME_URL, () => {
+        calls += 1;
+        return HttpResponse.json({
+          name: 'Ana García',
+          email: 'ana.garcia@example.com',
+          is_super_admin: false,
+        });
+      }),
+    );
+
+    renderGuard({ status: 'signedIn' }, '/privada');
+
+    await waitFor(() => {
+      expect(calls).toBe(1);
+    });
+    expect(screen.getByText('contenido protegido')).toBeInTheDocument();
+  });
+
+  it('no pide /me mientras se resuelve la sesión ni sin sesión', () => {
+    let calls = 0;
+    server.use(
+      http.get(ME_URL, () => {
+        calls += 1;
+        return HttpResponse.json({ status: 401 }, { status: 401 });
+      }),
+    );
+
+    const loading = renderGuard({ status: 'loading' });
+    loading.unmount();
+    renderGuard({ status: 'signedOut' });
+
+    expect(calls).toBe(0);
+  });
+
+  it.each([`/${S1}/cuadrantes`, '/estado'])(
+    'muestra «Acceso no autorizado» con el logo y sin navegación en %s cuando /me responde 403',
+    async (route) => {
+      server.use(http.get(ME_URL, () => HttpResponse.json({ status: 403 }, { status: 403 })));
+
+      renderWithProviders(<AppRoutes />, { route, services: [PEDIATRICS] });
+
+      const heading = await screen.findByRole('heading', {
+        level: 1,
+        name: 'Acceso no autorizado',
+      });
+      expect(screen.getAllByRole('main')).toHaveLength(1);
+      expect(screen.getByRole('main')).toContainElement(heading);
+      expect(screen.getByRole('link', { name: 'Turnix' })).toHaveAttribute('href', '/');
+      expectNoNavigation();
+      expect(screen.queryByText('En progreso')).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Entorno:/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([`/${S1}/cuadrantes`, '/estado', '/'])(
+    'muestra «Cargando…» con el logo y sin navegación en %s mientras se resuelve la sesión',
+    (route) => {
+      renderWithProviders(<AppRoutes />, {
+        route,
+        auth: { status: 'loading' },
+        services: [PEDIATRICS],
+      });
+
+      expect(within(screen.getByRole('main')).getByRole('status')).toHaveTextContent('Cargando…');
+      expect(screen.getAllByRole('main')).toHaveLength(1);
+      expect(screen.getByRole('link', { name: 'Turnix' })).toHaveAttribute('href', '/');
+      expectNoNavigation();
+      expect(screen.queryByText('En progreso')).not.toBeInTheDocument();
+    },
+  );
 });

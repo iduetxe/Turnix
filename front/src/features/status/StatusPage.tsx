@@ -2,7 +2,11 @@ import { useTranslation } from 'react-i18next';
 import { getAppEnv } from '@/lib/config';
 import { ApiStatus } from './ApiStatus';
 
-export function HomePage() {
+/**
+ * Página de estado (`/estado`): nombre, entorno y comprobación del API. Sirve para verificar un
+ * despliegue; es la única página que llama a `GET /api/v1/ping`.
+ */
+export function StatusPage() {
   const { t } = useTranslation();
 
   return (

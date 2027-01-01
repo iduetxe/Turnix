@@ -1,22 +1,31 @@
 # Turnix — front
 
-Aplicación web de Turnix (SPA) servida desde Firebase Hosting. Hoy incluye el acceso con Firebase Auth (inicio de sesión con email y contraseña, sin registro, recuperación de contraseña y cierre de sesión), todas las vistas protegidas, el saludo «Hola, <nombre>» en la cabecera con los datos de `GET /api/v1/me`, una página inicial con el entorno y el estado de la conexión con el API (`GET /api/v1/ping`), y una página «Página no encontrada» para cualquier otra ruta. Reglas de trabajo, capas, reglas no negociables y cómo se valida cada una en [`AGENTS.md`](AGENTS.md); la decisión de arquitectura en el [ADR 0004](../docs/adr/0004-arquitectura-front.md).
+Aplicación web de Turnix (SPA) servida desde Firebase Hosting. Hoy incluye:
 
-Stack actual: React 18 + TypeScript (strict) + Vite, React Router, TanStack Query, Firebase Auth (SDK web modular), cliente de API generado desde el contrato (`openapi-typescript` + `openapi-fetch`), Tailwind CSS, react-i18next (español por defecto), ESLint + Prettier, Vitest + Testing Library + MSW, Playwright + axe.
+- **Acceso con Firebase Auth:** inicio de sesión con email y contraseña (sin registro), recuperación de contraseña y cierre de sesión. Todas las vistas salvo las de acceso exigen sesión.
+- **Layout de navegación con el Servicio en la URL:** las rutas de trabajo son `/<uuid del servicio>/<área>/…`. Dentro de un servicio hay un menú lateral plegable (Cuadrantes, Plantilla, Equidad y Servicio; recuerda si está plegado), una barra superior con el título y pestañas con URL propia; las fichas de un trabajador y de un periodo tienen su enlace de vuelta y sus pestañas. Por debajo de 768 px el menú se abre como panel. El contenido de las catorce vistas es todavía un marcador «En progreso».
+- **Bloque de usuario** en la barra superior: el nombre del Servicio y, debajo, el del usuario (de `GET /api/v1/me`); en móvil, sus iniciales. Su menú ofrece el cambio de servicio, si hay más de uno, y «Cerrar sesión».
+- **Servicio de ejemplo (provisional):** el contrato todavía no expone los servicios del usuario, así que todo usuario con sesión ve un único «Servicio de ejemplo» (`00000000-0000-4000-8000-000000000001`) y `/` lleva a sus Cuadrantes. Con varios servicios, `/` mostraría «Elige un servicio»; eso y el cambio de servicio solo se pueden ver hoy en los tests unitarios.
+- **Página de estado** en `/estado` (con sesión, sin menú): el entorno y el estado de la conexión con el API (`GET /api/v1/ping`).
+- **«Página no encontrada»** para cualquier otra ruta, también para un servicio al que no se tiene acceso, y el catálogo de componentes en `/catalogo-ui` (fuera de producción).
+
+Reglas de trabajo, capas, reglas no negociables y cómo se valida cada una en [`AGENTS.md`](AGENTS.md); la decisión de arquitectura en el [ADR 0004](../docs/adr/0004-arquitectura-front.md), el Servicio en la ruta en el [ADR 0002](../docs/adr/0002-autorizacion-bd-servicio-en-ruta.md) y los datos de visualización en el navegador en el [ADR 0005](../docs/adr/0005-datos-visualizacion-almacenamiento-navegador.md).
+
+Stack actual: React 18 + TypeScript (strict) + Vite, React Router, TanStack Query, Firebase Auth (SDK web modular), cliente de API generado desde el contrato (`openapi-typescript` + `openapi-fetch`), Tailwind CSS, Radix UI (`@radix-ui/react-dropdown-menu`, `@radix-ui/react-dialog` y `@radix-ui/react-tooltip`), iconos de `lucide-react`, react-i18next (español por defecto), ESLint + Prettier, Vitest + Testing Library + MSW, Playwright + axe.
 
 ## Estructura
 
 ```
 src/
 ├── main.tsx        ← arranque
-├── app/            ← router, providers, guarda de rutas (RequireSession), layout y página no encontrada
-├── api/            ← cliente generado (schema.gen.ts), client.ts (ID token y 401/403) y hooks (usePing, useMe)
+├── app/            ← router, providers, guarda de rutas (RequireSession), ámbito de servicio (ServiceScope), modelo de navegación (navigation.ts), layouts (AppShell y PlainLayout) y página no encontrada
+├── api/            ← cliente generado (schema.gen.ts), client.ts (ID token y 401/403) y hooks (usePing, useMe; useMyServices, provisional)
 ├── auth/           ← sesión: AuthGateway, adaptador de Firebase (único que importa Firebase), AuthProvider/useSession
-├── features/<x>/   ← una carpeta por funcionalidad (hoy: auth/ con las pantallas de acceso, home/, ui-catalog/)
-├── components/     ← UI reutilizable sin dominio
+├── features/<x>/   ← una carpeta por funcionalidad (hoy: auth/ con las pantallas de acceso, services/ con «Elige un servicio», status/ con la página de estado, ui-catalog/)
+├── components/     ← UI reutilizable sin dominio (incluye el marcador InProgress)
 ├── i18n/           ← textos en español y tipos de las claves
-├── lib/            ← utilidades puras (config, email)
-└── test/           ← renderWithProviders, FakeAuthGateway y servidor MSW
+├── lib/            ← utilidades puras (config, email, initials…) y displayStorage (datos de visualización en el navegador)
+└── test/           ← renderWithProviders, FakeAuthGateway, servidor MSW y datos ficticios de servicios
 scripts/            ← deploy.sh, check-api.ts, check-bundle-size.ts
 tests/e2e/          ← Playwright (support/auth.ts simula Firebase Auth y el back)
 tests/lint/         ← tests de las reglas de ESLint
@@ -54,7 +63,7 @@ pnpm check:api     # comprueba que el cliente generado está al día (parte de p
 
 Los tests unitarios no usan red ni Firebase: MSW intercepta las peticiones (cualquier petición sin simular hace fallar el test) y la sesión la da un doble de Firebase (`src/test/FakeAuthGateway.ts`). El `pre-commit` del repositorio ejecuta `pnpm lint` y `pnpm typecheck` cuando el commit toca `front/` (requiere `pnpm` y `pnpm install` hecho).
 
-`pnpm test:e2e` construye la app con una configuración de Firebase ficticia y la sirve con `vite preview` en `http://127.0.0.1:4173`; no apunta a ningún entorno real: la API REST de Firebase Auth (`identitytoolkit.googleapis.com`, `securetoken.googleapis.com`) y el back (`/api/v1/ping`, `/api/v1/me`) se simulan con `page.route` en [`tests/e2e/support/auth.ts`](tests/e2e/support/auth.ts), y una petición no simulada a esos dominios hace fallar el test.
+`pnpm test:e2e` construye la app con una configuración de Firebase ficticia y la sirve con `vite preview` en `http://127.0.0.1:4173`; no apunta a ningún entorno real: la API REST de Firebase Auth (`identitytoolkit.googleapis.com`, `securetoken.googleapis.com`) y el back (`/api/v1/ping`, `/api/v1/me`) se simulan con `page.route` en [`tests/e2e/support/auth.ts`](tests/e2e/support/auth.ts), y una petición no simulada a esos dominios hace fallar el test. Los e2e recorren la navegación sobre el servicio de ejemplo a 375 y 1280 px.
 
 ## Configuración
 
@@ -62,7 +71,7 @@ Solo variables públicas `VITE_*` (se incrustan en el bundle: nunca secretos). L
 
 | Variable                          | Valores                                     | Por defecto             | Uso                                                                                                                                                                             |
 | --------------------------------- | ------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `VITE_APP_ENV`                    | `local`, `dev`, `prod`...                   | `local`                 | Entorno que muestra la página inicial. Se lee en `src/lib/config.ts`.                                                                                                           |
+| `VITE_APP_ENV`                    | `local`, `dev`, `prod`...                   | `local`                 | Entorno que muestra la página de estado (`/estado`); con `prod` no existe `/catalogo-ui`. Se lee en `src/lib/config.ts`.                                                        |
 | `VITE_API_BASE_URL`               | URL del back                                | `http://localhost:8000` | URL base del API del back (se ignora la barra final). Se lee en `src/lib/config.ts` y la usa `src/api/client.ts`.                                                               |
 | `VITE_FIREBASE_API_KEY`           | API key web de Firebase                     | —                       | Configuración web de Firebase Auth (valor público). En `dev`: `terraform -chdir=../arch/envs/dev output -raw firebase_api_key`.                                                 |
 | `VITE_FIREBASE_AUTH_DOMAIN`       | p. ej. `turnix-dev-example.firebaseapp.com` | —                       | Dominio de Firebase Auth. En `dev`: `terraform -chdir=../arch/envs/dev output -raw firebase_auth_domain`.                                                                       |
@@ -73,7 +82,7 @@ Sin `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN` o `VITE_FIREBASE_PROJEC
 
 ## Ejecución en local contra el back
 
-La página inicial llama a `GET /api/v1/ping` (contrato en [`docs/contracts/README.md`](../docs/contracts/README.md)) y muestra «Comprobando conexión con el API…», «API: pong (versión …)» o «No se pudo conectar con el API». Sin configurar nada, el front apunta a `http://localhost:8000`, y el back ya admite por CORS el origen `http://localhost:5173`. Detalles del back en [`back/README.md`](../back/README.md).
+La página de estado (`http://localhost:5173/estado`, con sesión iniciada) llama a `GET /api/v1/ping` (contrato en [`docs/contracts/README.md`](../docs/contracts/README.md)) y muestra «Comprobando conexión con el API…», «API: pong (versión …)» o «No se pudo conectar con el API». Es la única página que comprueba el API: tras iniciar sesión se llega a los Cuadrantes del «Servicio de ejemplo» (`/00000000-0000-4000-8000-000000000001/cuadrantes`), que no lo hacen. Sin configurar nada, el front apunta a `http://localhost:8000`, y el back ya admite por CORS el origen `http://localhost:5173`. Detalles del back en [`back/README.md`](../back/README.md).
 
 **Back en proceso:**
 
@@ -158,4 +167,4 @@ curl -sf https://<site_id>.web.app | grep '<title>Turnix'
 curl -sf -o /dev/null -w '%{http_code}\n' https://<site_id>.web.app/cualquier/ruta   # 200
 ```
 
-Al abrir `https://<site_id>.web.app` debe aparecer el inicio de sesión; tras entrar, «Hola, <nombre>» en la cabecera y «API: pong (versión …)» sin errores de CORS en la consola del navegador.
+Al abrir `https://<site_id>.web.app` debe aparecer el inicio de sesión; tras entrar se llega a los Cuadrantes del «Servicio de ejemplo», con el menú lateral y, en el bloque de la barra superior, «Servicio de ejemplo» y el nombre del usuario. El estado del API se comprueba en `https://<site_id>.web.app/estado`: debe mostrar «API: pong (versión …)» sin errores de CORS en la consola del navegador.
