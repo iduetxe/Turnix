@@ -129,13 +129,13 @@ Decisión documentada en [ADR 0004](adr/0004-arquitectura-front.md); reglas de t
 
 El código de `front/src/` se organiza solo en estas capas, más `main.tsx` (arranque):
 
-- `app/`: router, providers, layout y páginas transversales (p. ej. la página «no encontrada»).
+- `app/`: router, providers, layouts, modelo de navegación y páginas transversales (p. ej. la página «no encontrada»). Ver [Navegación y layout](#82-navegación-y-layout).
 - `api/`: cliente generado, `client.ts` y hooks de TanStack Query por operación.
 - `auth/`: sesión con Firebase Auth (cambio `front-auth`, issue #28): la interfaz `AuthGateway`, su adaptador de Firebase (`firebaseAuthGateway.ts`, único fichero que importa el SDK) y `AuthProvider` / `useSession`. Ver [Sesión y acceso en el front](#81-sesión-y-acceso-en-el-front).
 - `features/<nombre>/`: una carpeta por funcionalidad.
 - `components/`: UI reutilizable sin dominio ni datos.
 - `i18n/`: textos visibles (`es.json`) y su inicialización.
-- `lib/`: utilidades puras (configuración, fechas, formato).
+- `lib/`: utilidades puras (configuración, fechas, formato) y el módulo de datos de visualización del navegador (`displayStorage.ts`).
 - `test/`: `renderWithProviders`, servidor MSW y handlers; solo la importan los tests.
 
 Dependencias permitidas entre capas (una flecha indica «puede importar de»; cada capa puede importar también de sí misma, y una `feature` solo de la suya, nunca de otra):
@@ -164,13 +164,15 @@ flowchart TD
     TESTS["tests *.test.ts(x)"] -.-> TEST["test/"]
 ```
 
-Las reglas no negociables (fronteras entre capas, ficheros fuera de capa, textos solo desde i18n, construcciones prohibidas como `localStorage`, `console`, `dangerouslySetInnerHTML` o `export default`, cliente generado al día, cobertura mínima del 80 % y JavaScript inicial ≤ 250 kB gzip) se validan automáticamente en tres momentos:
+Las reglas no negociables (fronteras entre capas, ficheros fuera de capa, textos solo desde i18n, construcciones prohibidas como `console`, `dangerouslySetInnerHTML` o `export default`, almacenamiento del navegador acotado a un módulo, cliente generado al día, cobertura mínima del 80 % y JavaScript inicial ≤ 250 kB gzip) se validan automáticamente en tres momentos:
 
 | Momento | Mecanismo | Qué ejecuta |
 |---|---|---|
 | **Edición** (agentes de Claude Code) | Hook `PostToolUse` en `.claude/settings.json` → `.claude/hooks/front-lint.sh` | ESLint sobre cada fichero `.ts`/`.tsx` de `front/` editado; los errores vuelven al agente como bloqueo. |
 | **Commit** | `.githooks/pre-commit`, cuando el commit toca `front/` | `pnpm lint` y `pnpm typecheck` del front; rechaza el commit si fallan o si no hay `pnpm`. |
 | **Pull Request** | `front-checks.yml` (reutilizado por `ci.yml` y `deploy-front.yml`, §7) | `pnpm lint`, `typecheck`, `test` (con cobertura), `build` (con presupuesto de bundle) y `test:e2e`. Las validaciones cuelgan de estos comandos, así que los workflows no cambian. |
+
+**Almacenamiento del navegador** ([ADR 0005](adr/0005-datos-visualizacion-almacenamiento-navegador.md), que enmienda esa regla del ADR 0004): `localStorage` y `sessionStorage` solo se permiten en `front/src/lib/displayStorage.ts` (y en su test), y solo para datos de visualización; hoy, el menú lateral plegado o desplegado, bajo la clave `turnix.displayPreferences`. El lint los rechaza en cualquier otro fichero, y `window.localStorage` / `window.sessionStorage` en todos. Nunca tokens, datos personales ni datos de un Servicio.
 
 Un cambio de `docs/contracts/openapi.yaml` deja el cliente generado desactualizado y hace fallar `pnpm lint` del front hasta que una tarea de `front` ejecute `pnpm generate:api` (ver [ADR 0004](adr/0004-arquitectura-front.md)).
 
@@ -182,5 +184,33 @@ Cambio de OpenSpec `front-auth` (issue #28, spec `web-auth`); detalle de fichero
 - **Guarda de rutas como UX, no como seguridad.** `RequireSession` envuelve todas las rutas salvo `/login` y `/recuperar-contrasena`: en `loading` muestra «Cargando…», sin sesión lleva a `/login` con la ruta pedida en el `state` del router (no en la URL, así que un enlace externo no elige el destino) y, tras entrar, vuelve a ella; con `forbidden` muestra «Acceso no autorizado». Ocultar una pantalla no protege ningún dato: lo hace el back en cada petición.
 - **ID token en cada llamada al back.** `api/` no puede importar `auth/` (§8), así que `AuthProvider` registra la sesión en el cliente de API con `configureApiAuth` (`front/src/api/client.ts`): un middleware de `openapi-fetch` añade `Authorization: Bearer <ID token>` (el SDK lo refresca) a toda petición y avisa de las respuestas `401` y `403`.
 - **Reacción a `401` / `403`.** Un `401` cierra la sesión y lleva al inicio de sesión con el aviso «Tu sesión ha caducado»; un `403` deja la sesión iniciada en modo `forbidden` y muestra «Acceso no autorizado» con la opción de cerrar sesión. Al cerrar sesión se vacía la caché de TanStack Query para no mostrar datos de otro usuario.
-- **Nombre del usuario.** Con sesión y sin `403`, la cabecera pide `GET /api/v1/me` y muestra «Hola, <nombre>». «Cerrar sesión» se ofrece siempre que hay sesión, aunque falle `/me` (en ese caso se avisa de que no se han podido cargar sus datos, con «Reintentar»); en móvil el botón muestra solo un icono, con el texto accesible para lectores de pantalla.
+- **Nombre del usuario.** Con sesión y sin `403`, `RequireSession` pide `GET /api/v1/me` en todas las rutas protegidas, dentro o fuera de un servicio. Dentro de un servicio, el bloque de la barra superior muestra el nombre del Servicio actual y, debajo, el `name` devuelto, con un círculo con las iniciales; por debajo de 768 px solo se ve el círculo, y el Servicio y el nombre siguen en su nombre accesible y en su menú. El menú del bloque ofrece el cambio de servicio (solo si el usuario tiene más de uno) y «Cerrar sesión». Mientras `/me` carga o si falla, el bloque no muestra nombre ni iniciales, pero su menú funciona igual; si falla, los dos layouts avisan de que no se han podido cargar sus datos, con «Reintentar». Fuera de un servicio no hay bloque de usuario: «Cerrar sesión» se ofrece en «Elige un servicio» y en «Acceso no autorizado». Detalle del layout en [Navegación y layout](#82-navegación-y-layout).
 - **Configuración web de Firebase en el build.** El front recibe en el build `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN` y `VITE_FIREBASE_PROJECT_ID` (configuración **pública** que va en el bundle; no son secretos). En `dev` salen de la app web de Firebase que crea Terraform en [`arch/modules/hosting/`](../arch/modules/hosting/README.md) (salidas `firebase_api_key` y `firebase_auth_domain` de `arch/envs/dev`) y llegan a `deploy-front.yml` como variables `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN` y `GCP_PROJECT_ID` del entorno `dev` de GitHub (§7; [guía de despliegue](guides/deploy-dev.md#113-entorno-dev-de-github-y-sus-variables)). `front/scripts/deploy.sh` no publica nada si falta alguna y, si la aplicación arranca sin ellas, muestra «La aplicación no está configurada» en lugar de una pantalla en blanco. En local, `VITE_FIREBASE_AUTH_EMULATOR_URL` conecta con el emulador de Firebase Auth.
+
+### 8.2. Navegación y layout
+
+Cambio de OpenSpec `navigation-layout` (issue #43, spec `web-navigation`); cómo añadir un área, una pestaña o una pantalla está en [`front/AGENTS.md`](../front/AGENTS.md). Es solo el esqueleto: el contenido de cada vista es un marcador «En progreso» (*Pendiente*: cada área tendrá su tarea).
+
+- **El Servicio es el primer tramo de la URL.** Toda ruta de trabajo es `/<uuid del servicio>/<área>/…` (p. ej. `/<uuid>/servicio/guardias`). Aplica al front el [ADR 0002](adr/0002-autorizacion-bd-servicio-en-ruta.md): no hay «Servicio activo» guardado en ningún sitio, así que recargar, compartir un enlace o trabajar con dos pestañas en servicios distintos no depende de ningún estado oculto. Las rutas fijas (`/login`, `/recuperar-contrasena`, `/estado`, `/catalogo-ui`) no pueden confundirse con un UUID.
+- **Servicio sin acceso.** `ServiceScope` (`front/src/app/`) comprueba que ese primer tramo es un servicio del usuario (sin distinguir mayúsculas de minúsculas) y lo publica con `useCurrentService()`. Si no lo es, muestra «Página no encontrada» sin menú y sin distinguir «no existe» de «sin acceso», igual que el `404` del back. Es solo UX: quien autoriza es el back en cada petición (§4).
+- **Inicio.** `/` lleva a los Cuadrantes del servicio (`/<uuid>/cuadrantes`) si el usuario tiene acceso a uno solo; con varios muestra «Elige un servicio» y, con ninguno, un aviso y «Cerrar sesión». No se recuerda el último servicio usado.
+- **Cambio de servicio.** Se hace desde el menú del bloque de la barra superior (§8.1) y es solo navegar: se conservan el área y la pestaña (`/A/servicio/guardias` → `/B/servicio/guardias`); desde una ficha se va a su área, porque el trabajador o el periodo no existen en el otro servicio.
+- **Lista de servicios del usuario — *Pendiente*.** El contrato todavía no expone los servicios del usuario. `useMyServices` (`front/src/api/services.ts`) es **provisional**: no hace ninguna petición y devuelve un único «Servicio de ejemplo» con el UUID fijo `00000000-0000-4000-8000-000000000001`. Mientras sea así, en la aplicación no llegan a verse «Elige un servicio» ni el cambio de servicio (se cubren con tests unitarios). El endpoint, las tablas y sus tests de aislamiento son una issue aparte de contrato y back; cuando exista, el front solo cambia el origen de la lista.
+- **Un único modelo de navegación.** `front/src/app/navigation.ts` declara las áreas, sus pestañas y sus fichas. De él salen el menú, las pestañas, el título, el modo ficha y las rutas, para que no puedan desincronizarse:
+
+  | Área | Tramo | Pestañas del área | Ficha | Pestañas de la ficha |
+  |---|---|---|---|---|
+  | Cuadrantes | `cuadrantes` | — | Periodo: `cuadrantes/:periodId` | `peticiones` · `cuadrante` |
+  | Plantilla | `plantilla` | — | Trabajador: `plantilla/:workerId` | `datos` · `contrato` · `actividades` · `equidad` |
+  | Equidad | `equidad` | `anual` · `periodo` | — | — |
+  | Servicio | `servicio` | `perfiles` · `mananas` · `guardias` · `calendario` | — | — |
+
+- **Dos layouts.** Dentro de un servicio, `AppShell`: menú lateral, barra superior, pestañas y un único `<main>`. Fuera, `PlainLayout`: sin menú ni barra superior, con el logo arriba como enlace a `/`; lo usan el acceso, la comprobación de la sesión, «Acceso no autorizado», «Elige un servicio», `/estado`, `/catalogo-ui` y «Página no encontrada» fuera de un servicio.
+- **Menú lateral plegable.** Cuatro entradas con icono y texto (Cuadrantes, Plantilla, Equidad y Servicio), con la activa marcada. Se pliega a solo iconos, que conservan su nombre accesible y lo muestran al pasar el ratón o al recibir el foco. Aparece desplegado la primera vez y recuerda el estado entre visitas, sea cual sea el servicio ([ADR 0005](adr/0005-datos-visualizacion-almacenamiento-navegador.md)).
+- **Barra superior.** El título del área o de la ficha (el `<h1>` de la página) y el bloque con el Servicio y el usuario (§8.1).
+- **Pestañas con URL.** Segundo y último nivel de navegación. Cada pestaña es un enlace con su propia ruta, así que funcionan el botón atrás, la recarga y los enlaces directos; una ruta sin pestaña (`/<uuid>/equidad`) redirige a la primera.
+- **Modo ficha.** Las rutas de un trabajador y de un periodo muestran un enlace de vuelta al área («← Plantilla», «← Cuadrantes»), un título genérico («Trabajador», «Periodo») y sus propias pestañas. Los identificadores son textos opacos: el front no los valida ni pide datos con ellos. No hay tercer nivel.
+- **Panel móvil.** Por debajo de 768 px el menú fijo se oculta y la barra ofrece «Abrir menú», que abre el menú como panel superpuesto; se cierra al navegar, con Escape, al pulsar fuera o con «Cerrar menú». Las pestañas se desplazan en horizontal.
+- **Página de estado.** `/estado`, con sesión, fuera de cualquier servicio y sin menú: muestra el nombre, el entorno (`VITE_APP_ENV`) y el estado del API. Es la única página que llama a `GET /api/v1/ping` y sirve para comprobar front → back tras un despliegue ([guía](guides/deploy-dev.md#6-comprobación)).
+- **Dependencias.** Iconos de `lucide-react` y tres primitivas de Radix UI: `@radix-ui/react-dropdown-menu` (menú del bloque de usuario), `@radix-ui/react-dialog` (panel móvil) y `@radix-ui/react-tooltip` (nombre de las entradas con el menú plegado).
+- **Aislamiento entre Servicios.** Este layout no lee ni escribe datos de ningún Servicio. Cuando lleguen las pantallas reales, cada consulta de TanStack Query con datos de un Servicio llevará el `serviceId` en su clave, para que cambiar de servicio nunca muestre datos del anterior.
