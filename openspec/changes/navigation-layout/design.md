@@ -113,7 +113,7 @@ Los identificadores son de interfaz (decisión del humano): no entran en `docs/g
 
 - Menú lateral: `<aside>` con `<nav aria-label="Principal">`. La entrada activa lleva `aria-current="page"` y un estilo que no depende solo del color (fondo `turnix-blue` más peso de letra). El área activa se decide con `resolveNavigation`, no con la coincidencia de URL de `NavLink`, para que valga igual en una pestaña y con una ficha abierta.
 - Barra superior: `<header>` (`banner`), de 64 px, con el botón ☰ (solo en móvil), el enlace de vuelta (solo en ficha), el `<h1>` del título y el bloque de usuario. Con `kind: 'other'` no pinta `<h1>`: lo pone la página.
-- El desplazamiento vertical ocurre dentro del `<main>`; la barra y las pestañas quedan fuera de la zona que se desplaza y por eso siguen visibles.
+- El desplazamiento vertical ocurre dentro del `<main>`; la barra y las pestañas quedan fuera de la zona que se desplaza y por eso siguen visibles. Como es una zona desplazable, el `<main>` admite el foco (`tabIndex={0}`) para poder desplazarlo con el teclado (WCAG 2.1.1).
 - Pestañas: `<nav aria-label="Pestañas de <título>">` con enlaces y `aria-current="page"`, con `overflow-x: auto`. **No** se usa `role="tablist"`: ese patrón es para paneles que cambian sin navegar y su teclado (flechas) choca con unos enlaces que sí cambian la URL.
 - El enlace de vuelta muestra «← Plantilla» y tiene el nombre accesible «Volver a Plantilla»; la flecha es un icono decorativo.
 - Foco visible con los anillos ya usados (`focus-visible:ring-abyss`). Si hace falta un color nuevo, se declara como token en `src/index.css` y se añade a `src/app/theme.test.ts`.
@@ -151,10 +151,13 @@ La regla se registra en el ADR 0005 (tarea de `docs`).
 
 - *Alternativa:* permitirlos en cualquier fichero y dejar el criterio a la revisión humana. Descartada por el humano: se pierde la barrera automática contra guardar un token por descuido.
 - *Alternativa:* guardar la preferencia en el back. Descartada: exige contrato, tabla y endpoint para un dato de presentación.
+- *Alternativa:* una *cookie*. Descartada: viajaría al servidor en cada petición sin que nadie la necesite allí y sería otra API de almacenamiento que acotar con el lint.
+- *Alternativa:* no recordarlo. Descartada: la issue lo pide como criterio de aceptación.
 
 ### D9. Bloque de usuario, cambio de servicio y panel móvil
 
-- **Bloque de usuario:** `DropdownMenu` de Radix. El disparador es un botón con dos líneas (el nombre del Servicio actual, destacado, y el nombre del usuario) y un círculo con las iniciales; por debajo de 768 px se ven solo las iniciales. Su nombre accesible incluye siempre el Servicio y el nombre.
+- **Bloque de usuario:** `DropdownMenu` de Radix. El disparador es un botón con dos líneas (el nombre del Servicio actual, destacado, y el nombre del usuario) y un círculo con las iniciales; por debajo de 768 px se ven solo las iniciales. Su nombre accesible es el propio texto del botón (Servicio, nombre e iniciales), sin `aria-label`: un `aria-label` distinto del texto visible incumple WCAG 2.5.3. Por debajo de 768 px el Servicio y el nombre quedan solo para lectores de pantalla.
+- **Menús dentro de su región:** el menú del bloque no es modal y se pinta sin portal, dentro de la barra superior; el `Tooltip` del menú plegado, también sin portal, dentro del menú lateral. Así no queda contenido fuera de una región ni se oculta el resto de la página a los lectores de pantalla (lo detectó axe en los e2e).
 - **Contenido del menú:** cabecera no interactiva con Servicio y nombre; si hay más de un servicio, el grupo «Cambiar de servicio» como lista de opción única (`menuitemradio`, con el actual marcado), con altura máxima y desplazamiento propio; al final, siempre visible, «Cerrar sesión».
 - **Cambiar de servicio:** `navigate(switchServicePath(location.pathname, id))` (D4). No hay más estado que la URL.
 - **Cerrar sesión:** igual que hoy (`navigate('/login', { replace: true })` y `signOut()`).
