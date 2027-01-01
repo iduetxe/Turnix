@@ -360,7 +360,7 @@ curl -s "https://${SITE_ID}.web.app" | grep -o '<title>[^<]*'
 curl -s -o /dev/null -w '%{http_code}\n' "https://${SITE_ID}.web.app/cualquier/ruta"
 ```
 
-Y el back (paso 4.1): `curl -sf "$BACK_URL/health"` y `curl -sf "$BACK_URL/api/v1/ping"`. Al abrir el front en el navegador, la página muestra el estado del API («API: pong (versión …)») y la consola no muestra errores de CORS.
+Y el back (paso 4.1): `curl -sf "$BACK_URL/health"` y `curl -sf "$BACK_URL/api/v1/ping"`. Para comprobar el front contra el back, abre `https://${SITE_ID}.web.app/estado` en el navegador con sesión iniciada: la página de estado muestra el estado del API («API: pong (versión …)») y la consola no muestra errores de CORS. La página inicial (`/`) lleva a la aplicación y no muestra el estado del API.
 
 **Por qué la segunda comprobación:** el front es una SPA y las rutas las resuelve React en el navegador. Si el rewrite de `front/firebase.json` no estuviera aplicado, una URL como `/cualquier/ruta` daría 404 al recargar la página.
 
